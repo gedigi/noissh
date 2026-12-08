@@ -846,8 +846,9 @@ It works over SSH (the same login the bootstrap uses; options after `--` go to
 1. **Finds the platform** of the server (`uname`) and downloads that
    platform's release archive for this client's version (`--release vX.Y.Z`
    for another) **on your machine**.
-2. **Verifies the signature** of the archive with the release-signing key
-   built into your client (the signature also covers the version and the
+2. **Verifies the signature** of the archive (a post-quantum minisign 2
+   SLH-DSA signature, `.minisig2`) with the release-signing key built into
+   your client (the signature also covers the version and the
    platform, so an older release can't be passed off as a newer one). An
    unsigned or altered archive is refused. Releases before 0.9 are not
    signed, so they can't be installed this way.
@@ -977,8 +978,8 @@ file are unchanged. Upgrade both ends:
   more time.
 - **"this build has no release-signing key".** Upgrades and automatic updates
   only install signed releases, and this binary was built without the key
-  that verifies them (a source build of an unreleased version). Install a
-  release build, or install the new binary yourself and run `noisshd upgrade
+  that verifies them (a build from source older than 0.9, or with the key
+  removed). Install a release build, or install the new binary yourself and run `noisshd upgrade
   --apply --binary PATH` to restart the daemon on it safely.
 - **`the host key of … is not known`.** A direct connection met a server whose
   key isn't pinned and there was no terminal to ask you on. Connect once from a

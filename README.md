@@ -81,15 +81,16 @@ This installs `noissh`, `noisshd`, `noissh-keygen`, and their man pages.
 
 Every release archive ships a `.sha256` checksum, a Sigstore **build
 provenance attestation** (proving it was built by this repo's release workflow)
-and, from 0.9, a **minisign signature** (`.minisig`) that the upgrade commands
-check with the key built into the binaries. To verify a manual download:
+and, from 0.9, a post-quantum **minisign 2 signature** (`.minisig2`,
+SLH-DSA) that the upgrade commands check with the key built into the binaries.
+To verify a manual download:
 
 ```sh
 # checksum
 shasum -a 256 -c noissh-<target>.tar.gz.sha256
 
-# signature (0.9 and later; the key is RELEASE_SIGNING_KEY in src/release.rs)
-minisign -Vm noissh-<target>.tar.gz -P <release key>
+# signature (0.9 and later; needs minisign 2)
+minisign -Vm noissh-<target>.tar.gz -P U0yjyWp6pwrKVs4Go0DdWs/vNeBS2LcBSHWD/eEx0kIYCuGrA+v9jxg4
 
 # provenance (requires the GitHub CLI)
 gh attestation verify noissh-<target>.tar.gz --repo gedigi/noissh

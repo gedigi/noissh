@@ -150,7 +150,7 @@ fn upgrade_server_fixes_permissions_restarts_and_clients_reconnect() {
     );
     let data = std::fs::read(&archive).unwrap();
     std::fs::write(
-        rel.join(format!("{asset}.minisig")),
+        rel.join(format!("{asset}.minisig2")),
         k.sign(&data, &trusted_comment(VERSION, &asset)),
     )
     .unwrap();

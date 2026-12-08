@@ -41,7 +41,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the client is named once per server and version, with the command that
   upgrades it; an interactive session on a terminal is also asked whether to
   upgrade now (never without a terminal).
-- **Releases are signed** (minisign, `.minisig` next to each archive); the
+- **Releases are signed with post-quantum signatures**: minisign 2's
+  SLH-DSA-SHA2-128s (FIPS 205), a `.minisig2` next to each archive. The
   signing key is built into the binaries, and the signature covers the version
   and platform. Upgrades install only releases that verify; older releases
   are refused.

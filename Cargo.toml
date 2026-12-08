@@ -29,8 +29,11 @@ quinn-proto = { version = "0.11", default-features = false }
 # Batched UDP I/O for QUIC: GSO/GRO, sendmmsg/recvmmsg and ECN behind a safe
 # API (Linux; plain sendmsg/recvmsg elsewhere).
 quinn-udp = { version = "0.6", default-features = false }
-# Verifies release signatures (minisign, Ed25519) for upgrades. No dependencies.
-minisign-verify = "0.3"
+# Verifies release signatures for upgrades: minisign 2's post-quantum
+# SLH-DSA-SHA2-128s (FIPS 205). The minisign file format is parsed in
+# src/release.rs.
+slh-dsa = { version = "0.2", default-features = false }
+sha2 = { version = "0.11", default-features = false }
 bytes = "1"
 # Primitives for noise-quic's QUIC packet/header protection and key derivation.
 # (snow 0.10.3 moved to the next RustCrypto releases, so these are now a
@@ -119,7 +122,8 @@ proto = { workspace = true }
 noise-quic = { workspace = true }
 quinn-proto = { workspace = true }
 quinn-udp = { workspace = true }
-minisign-verify = { workspace = true }
+slh-dsa = { workspace = true }
+sha2 = { workspace = true }
 bytes = { workspace = true }
 nix = { workspace = true }
 base64 = { workspace = true }
@@ -132,9 +136,14 @@ daemonize = "0.5.0"
 signal-hook = { version = "0.3", default-features = false }
 
 [dev-dependencies]
-# Tests sign fake releases with real minisign signatures (tests/support/sign.rs).
-ed25519-dalek = "3"
-blake2 = { workspace = true }
+# Tests sign fake releases in minisign 2's format (tests/support/sign.rs) with
+# slh-dsa, a regular dependency.
 
 [lints]
 workspace = true
+
+# SLH-DSA signing is slow unoptimized; tests sign fake releases with it.
+[profile.dev.package.slh-dsa]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3

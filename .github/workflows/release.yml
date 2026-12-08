@@ -81,32 +81,49 @@ jobs:
       # src/release.rs. The secret key never leaves this step's runner; a
       # release fails rather than ship unsigned, or signed with a key its own
       # clients wouldn't accept. Setup: CONTRIBUTING.md, "Release signing".
-      - name: Sign the archive (minisign)
+      - name: Sign the archive (minisign 2, SLH-DSA)
         env:
           MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
           TAG: ${{ inputs.tag || github.ref_name }}
           ASSET: noissh-${{ matrix.target }}.tar.gz
+          # minisign 2.0.0 (the first with post-quantum SLH-DSA signatures),
+          # pinned to its release commit: distribution packages may still be
+          # 0.x, which can't make them.
+          MINISIGN_REF: 2.0.0
+          MINISIGN_COMMIT: 418af7bf9fbde63300e5cf2149ac9624f9c2473e
         run: |
           if [ -z "$MINISIGN_SECRET_KEY" ]; then
             echo "::error::the MINISIGN_SECRET_KEY secret is not set (see CONTRIBUTING.md, Release signing)"
             exit 1
           fi
-          pinned=$(sed -n 's/^pub const RELEASE_SIGNING_KEY: Option<&str> = Some("\(.*\)");$/\1/p' src/release.rs)
+          pinned=$(grep -A1 '^pub const RELEASE_SIGNING_KEY' src/release.rs \
+            | sed -n 's/.*Some("\([A-Za-z0-9+\/=]*\)").*/\1/p')
           if [ -z "$pinned" ]; then
             echo "::error::src/release.rs pins no RELEASE_SIGNING_KEY; clients of this release couldn't verify it"
             exit 1
           fi
           if command -v apt-get >/dev/null; then
-            sudo apt-get install -y -q minisign
+            sudo apt-get install -y -q libsodium-dev pkg-config cmake
           else
-            brew install minisign
+            brew install libsodium pkg-config cmake
           fi
+          src="$RUNNER_TEMP/minisign-src"
+          git clone -q --depth 1 --branch "$MINISIGN_REF" https://github.com/jedisct1/minisign.git "$src"
+          if [ "$(git -C "$src" rev-parse HEAD)" != "$MINISIGN_COMMIT" ]; then
+            echo "::error::minisign $MINISIGN_REF is not the pinned commit $MINISIGN_COMMIT"
+            exit 1
+          fi
+          cmake -S "$src" -B "$src/build" -DCMAKE_BUILD_TYPE=Release >/dev/null
+          cmake --build "$src/build" --parallel
+          minisign="$src/build/minisign"
           key="$RUNNER_TEMP/minisign.key"
           (umask 077 && printf '%s\n' "$MINISIGN_SECRET_KEY" > "$key")
-          minisign -S -s "$key" -m "$ASSET" -t "noissh ${TAG} ${ASSET}"
+          "$minisign" -S -s "$key" -m "$ASSET" -t "noissh ${TAG} ${ASSET}"
           rm -f "$key"
-          # The signature must verify with the key the clients pin.
-          minisign -V -P "$pinned" -m "$ASSET"
+          # The signature must verify with the key the clients pin, in
+          # minisign itself and in noissh's own verifier (what clients run).
+          "$minisign" -V -P "$pinned" -m "$ASSET" -x "$ASSET.minisig2"
+          cargo run --quiet --release --example verify-release -- "$ASSET" "$ASSET.minisig2"
 
       - name: Build .deb package (Linux)
         if: contains(matrix.target, 'linux')
@@ -141,7 +158,7 @@ jobs:
           files: |
             noissh-${{ matrix.target }}.tar.gz
             noissh-${{ matrix.target }}.tar.gz.sha256
-            noissh-${{ matrix.target }}.tar.gz.minisig
+            noissh-${{ matrix.target }}.tar.gz.minisig2
 
       - name: Upload .deb to release (Linux)
         if: contains(matrix.target, 'linux')
