@@ -66,7 +66,13 @@ crates/
 src/           runtime: quic (QUIC config, stream table, control channel), udp
                (batched UDP I/O: GSO/GRO, ECN),
                client/server cores + UDP drivers, config, tty, ssh, forward
-               (TCP/Unix), socks (-D), exec (remote command), xfer (file I/O)
+               (TCP/Unix), socks (-D), exec (remote command), xfer (file I/O),
+               release (signed-release download and minisign verification),
+               upgrade (in-place daemon upgrade: locate, preflight, swap,
+               restart, rollback), serverctl (noisshd --check, upgrade,
+               self-update, install-service), upgrade_remote
+               (noissh --upgrade-server over SSH), notice (outdated-server
+               notice)
 src/bin/       noissh (client), noisshd (server), noissh-keygen (key tool)
 bench/         noissh-bench: noissh vs OpenSSH over a simulated network path
 ```
@@ -225,6 +231,13 @@ choices (see [SECURITY.md](SECURITY.md)).
 - **Real-socket e2e:** actual `Server`/`Client` over loopback UDP, including a
   client socket rebind mid-session (roaming) and unauthorized-client rejection.
 - **SSH bootstrap e2e:** a fake `ssh` launches the real one-shot server.
+- **Upgrades:** real daemons upgraded in place (`tests/upgrade.rs`):
+  preflight failure changes nothing, a new binary that doesn't start is
+  rolled back, the host key is unchanged, systemd through a fake
+  `systemctl`; `noissh --upgrade-server` end to end through a fake `ssh` and
+  a `file://` release mirror signed with a test key, with a connected client
+  that reconnects (`tests/upgrade_server.rs`); the installer upgrading where
+  the running daemon is (`tests/install_sh.rs`). No network or GitHub.
 - **Security:** unauthorized key rejected before any session work; known_hosts
   mismatch; injected and undersized packets; deterministic fuzzing of the
   packet handler and frame parser.

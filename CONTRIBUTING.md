@@ -94,6 +94,28 @@ list there (and explain why in the same commit).
 - **Match the surrounding style.** Comment density, naming, and idioms should
   look like the code already there.
 
+## Release signing
+
+Releases are signed with minisign. Setting it up (once, by the maintainer):
+
+```sh
+minisign -G -W -p noissh-release.pub -s noissh-release.key   # -W: no password
+```
+
+1. Put the contents of `noissh-release.key` in the repository secret
+   `MINISIGN_SECRET_KEY` (Settings → Secrets and variables → Actions), then
+   keep the file offline or delete it.
+2. Pin the public key: set `RELEASE_SIGNING_KEY` in `src/release.rs` to the
+   second line of `noissh-release.pub` (the base64 key, `RW…`), in a PR.
+
+The release workflow refuses to publish if the secret is missing, if the
+source pins no key, or if the signature doesn't verify with the pinned key.
+Rotating the key means pinning the new one in a release first: binaries only
+trust the key they were built with.
+
+Tests never use the real key or the network: `tests/support/sign.rs` signs
+with a throwaway key, and releases are served from a `file://` mirror.
+
 ## Repository layout
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the crate map and design

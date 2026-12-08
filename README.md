@@ -79,13 +79,17 @@ This installs `noissh`, `noisshd`, `noissh-keygen`, and their man pages.
 
 ### Verifying a download
 
-Every release archive ships a `.sha256` checksum and a Sigstore **build
-provenance attestation** (proving it was built by this repo's release workflow).
-To verify a manual download:
+Every release archive ships a `.sha256` checksum, a Sigstore **build
+provenance attestation** (proving it was built by this repo's release workflow)
+and, from 0.9, a **minisign signature** (`.minisig`) that the upgrade commands
+check with the key built into the binaries. To verify a manual download:
 
 ```sh
 # checksum
 shasum -a 256 -c noissh-<target>.tar.gz.sha256
+
+# signature (0.9 and later; the key is RELEASE_SIGNING_KEY in src/release.rs)
+minisign -Vm noissh-<target>.tar.gz -P <release key>
 
 # provenance (requires the GitHub CLI)
 gh attestation verify noissh-<target>.tar.gz --repo gedigi/noissh
@@ -100,6 +104,18 @@ make install PREFIX=~/.local                            # from a clone
 
 Put `noissh` on your laptop and `noisshd` on the server. (To remove it later:
 `./install.sh --uninstall`.)
+
+To upgrade a server's daemon later, from your laptop:
+
+```sh
+noissh --upgrade-server user@server
+```
+
+It verifies the signed release, checks the new version accepts the daemon's
+configuration, swaps it in, restarts the daemon (systemd or not) and rolls
+back if it doesn't come up. Or opt in to automatic updates on the server with
+`noisshd install-service --auto-update`. See
+[Upgrading](docs/USER_GUIDE.md#upgrading).
 
 ## Getting started
 

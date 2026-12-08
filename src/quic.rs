@@ -79,7 +79,30 @@ const PRIO_XFER: i32 = -10;
 /// The endpoint configuration both sides use: noissh's QUIC version and a
 /// random stateless-reset key.
 pub fn endpoint_config() -> Arc<EndpointConfig> {
-    let mut cfg = EndpointConfig::new(Arc::new(noise_quic::Blake2sHmac::random()));
+    endpoint_config_with(noise_quic::Blake2sHmac::random())
+}
+
+/// The server's endpoint configuration: its stateless-reset key is derived
+/// from the host key, so the tokens survive a restart (an upgraded daemon
+/// resets the connections of the process it replaced at once).
+pub fn server_endpoint_config(host_private: &[u8]) -> Arc<EndpointConfig> {
+    let mut cfg =
+        (*endpoint_config_with(noise_quic::Blake2sHmac::from_secret(host_private))).clone();
+    // Connection ids carry a check value keyed per endpoint, and an endpoint
+    // drops (without a reset) packets whose id fails the check. Key it from
+    // the host key too, so the restarted daemon recognizes the old ids as
+    // its own and answers them with a stateless reset.
+    let mut k = [0u8; 8];
+    k.copy_from_slice(&noise_quic::kdf_label(host_private, b"noissh connection id v1")[..8]);
+    let cid_key = u64::from_le_bytes(k);
+    cfg.cid_generator(move || {
+        Box::new(quinn_proto::HashedConnectionIdGenerator::from_key(cid_key))
+    });
+    Arc::new(cfg)
+}
+
+fn endpoint_config_with(reset_key: noise_quic::Blake2sHmac) -> Arc<EndpointConfig> {
+    let mut cfg = EndpointConfig::new(Arc::new(reset_key));
     cfg.supported_versions(vec![noise_quic::VERSION]);
     Arc::new(cfg)
 }

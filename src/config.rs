@@ -257,39 +257,90 @@ pub fn create_private_dir(dir: &Path) -> std::io::Result<()> {
 ///
 /// Returns the reason when the check fails.
 pub fn check_private_ownership(path: &Path) -> Result<(), String> {
+    match ownership_problems(path).into_iter().next() {
+        Some(p) => Err(p.message),
+        None => Ok(()),
+    }
+}
+
+/// One reason a file fails [`check_private_ownership`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnershipProblem {
+    pub path: PathBuf,
+    pub message: String,
+    /// `chmod go-w <path>` fixes it (it is ours, just writable by others).
+    pub chmod_fixes: bool,
+}
+
+/// Every reason `path` (and the directory holding it) fails
+/// [`check_private_ownership`], so a preflight can report them all at once.
+pub fn ownership_problems(path: &Path) -> Vec<OwnershipProblem> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let me = nix::unistd::Uid::current().as_raw();
     let dir = match path.parent() {
         Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
         _ => PathBuf::from("."),
     };
+    let mut out = Vec::new();
     for (what, p) in [("file", path.to_path_buf()), ("directory", dir)] {
         // Follow symlinks: what matters is who can change what is read.
         let meta = match fs::metadata(&p) {
             Ok(m) => m,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(format!("can't check {}: {e}", p.display())),
+            Err(e) => {
+                out.push(OwnershipProblem {
+                    message: format!("can't check {}: {e}", p.display()),
+                    path: p,
+                    chmod_fixes: false,
+                });
+                continue;
+            }
         };
         if meta.uid() != me && meta.uid() != 0 {
-            return Err(format!(
-                "{what} {} is owned by uid {}, not by you or root",
-                p.display(),
-                meta.uid()
-            ));
+            out.push(OwnershipProblem {
+                message: format!(
+                    "{what} {} is owned by uid {}, not by you or root",
+                    p.display(),
+                    meta.uid()
+                ),
+                path: p,
+                chmod_fixes: false,
+            });
+            continue;
         }
         let mode = meta.permissions().mode();
         // A sticky directory (like /tmp) only lets owners replace entries, but
         // it is still no place for an authorized_keys file: refuse it too.
         if mode & 0o022 != 0 {
-            return Err(format!(
-                "{what} {} is writable by group or others (mode {:03o}); run: chmod go-w {}",
-                p.display(),
-                mode & 0o777,
-                p.display()
-            ));
+            out.push(OwnershipProblem {
+                message: format!(
+                    "{what} {} is writable by group or others (mode {:03o}); run: chmod go-w {}",
+                    p.display(),
+                    mode & 0o777,
+                    p.display()
+                ),
+                // Only our own files: chmod on root's would fail anyway.
+                chmod_fixes: meta.uid() == me,
+                path: p,
+            });
         }
     }
-    Ok(())
+    out
+}
+
+/// Remove group and other write permission from `path` (the fix
+/// [`ownership_problems`] suggests). Only for files owned by the caller.
+pub fn remove_group_other_write(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let meta = fs::metadata(path)?;
+    if meta.uid() != nix::unistd::Uid::current().as_raw() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!("{} is not yours", path.display()),
+        ));
+    }
+    let mode = meta.permissions().mode() & 0o7777 & !0o022;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))
 }
 
 /// Load authorized_keys (empty if the file does not exist).

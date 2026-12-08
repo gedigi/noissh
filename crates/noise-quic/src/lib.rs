@@ -780,11 +780,28 @@ pub struct Blake2sHmac {
     key: [u8; 32],
 }
 
+/// A 32-byte value derived from `secret` for `label` (keyed BLAKE2s): for
+/// other long-term values that must follow from the host key.
+pub fn kdf_label(secret: &[u8], label: &[u8]) -> [u8; 32] {
+    kdf(secret, &[label])
+}
+
 impl Blake2sHmac {
     /// A key from the OS RNG: fine for a server that doesn't need reset tokens
     /// to survive a restart.
     pub fn random() -> Self {
         Blake2sHmac { key: random_32() }
+    }
+
+    /// A key derived from a long-term secret (the server's static private
+    /// key), so a restarted server issues and recognizes the same stateless
+    /// reset tokens: a client of the old process learns at once, from a
+    /// stateless reset, that its connection is gone. The derivation is
+    /// one-way and domain-separated, so it reveals nothing about the secret.
+    pub fn from_secret(secret: &[u8]) -> Self {
+        Blake2sHmac {
+            key: kdf(secret, &[b"noissh stateless reset v1"]),
+        }
     }
 }
 

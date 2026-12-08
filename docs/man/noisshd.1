@@ -21,6 +21,37 @@ noisshd \- resilient remote shell over the Noise Protocol Framework (server)
 .IR ADDR ]
 .RB [ \-\-command
 .IR "CMD ..." ]
+.br
+.B noisshd \-\-check
+.RB [ \-\-listen
+.IR ADDR ]
+.RB [ \-\-key
+.IR PATH ]
+.RB [ \-\-authorized\-keys
+.IR PATH ]
+.br
+.B noisshd upgrade
+.RB [ \-\-version
+.IR vX.Y.Z ]
+.RI [ options ]
+.br
+.B noisshd upgrade \-\-apply
+.RB [ \-\-binary
+.IR PATH ]
+.RI [ options ]
+.br
+.B noisshd self\-update
+.RB [ \-\-when\-idle ]
+.RB [ \-\-force\-after
+.IR HOURS ]
+.RB [ \-\-unit
+.IR NAME ]
+.br
+.B noisshd install\-service
+.RB [ \-\-listen
+.IR ADDR ]
+.RB [ \-\-auto\-update | \-\-no\-auto\-update ]
+.RB [ \-\-replace ]
 .SH DESCRIPTION
 .B noisshd
 is the noissh server daemon. It accepts QUIC connections over UDP secured by the
@@ -101,6 +132,102 @@ server falls back to an ephemeral port and reports it in the connect line.
 .BR \-v ", " \-\-verbose
 Log session lifecycle (each session established and ended, with the current
 active session count) and fatal socket errors.
+.TP
+.B \-\-check
+Check that the daemon would start with these options (host key,
+.I authorized_keys
+ownership and permissions, listen address) without starting it. Prints
+.B pubkey
+.I <base64>
+when the host key is usable, then one
+.B problem:
+line per problem and one
+.B fix:
+line per command that fixes it. Exits 0 if the daemon would start, 3 if only
+permissions fixable with
+.B chmod go\-w
+stop it, 1 otherwise.
+.SH COMMANDS
+.TP
+.B upgrade
+Upgrade the running daemon in place. Without
+.BR \-\-apply ,
+download the latest release (or
+.BR \-\-version )
+for this machine and verify its minisign signature with the release\-signing
+key built into this binary; with
+.BR \-\-apply ,
+install
+.B \-\-binary
+(default: this binary). Then: find the daemon (the
+.I noisshd.service
+systemd unit, user then system, or
+.BR \-\-pid ,
+or the user's only standing
+.B noisshd
+process) and the binary it really runs; check with
+.B \-\-check
+that the new version accepts its options (if not, print the problems and
+change nothing; with
+.B \-\-fix\-permissions
+or a yes on the terminal, fix group/other write permissions first); swap the
+binary atomically, keeping the old one as
+.IR <name>.prev ;
+restart the daemon
+.RB ( "systemctl restart" ,
+or stop the process and start the new binary with the same arguments, logging to
+.IR <config>/noisshd.log );
+confirm that it answers on its port with the same host key within
+.B \-\-start\-timeout
+seconds (default 15); otherwise restore the old binary and restart it. A
+.B noissh
+binary next to the new one replaces the installed one too. With no daemon
+running,
+.BI \-\-or\-install " PATH"
+installs the binary at
+.IR PATH .
+.B \-\-dry\-run
+reports and changes nothing;
+.B \-\-allow\-downgrade
+permits an older version;
+.B \-\-unit
+names another unit. Exit status: 0 upgraded, 3 stopped (nothing changed) because
+only permission fixes are needed, 4 rolled back, 1 otherwise. Linux only.
+.TP
+.B self\-update
+Check for a newer signed release; if there is one, upgrade as
+.B upgrade
+does, without ever fixing permissions. With
+.BR \-\-when\-idle ,
+wait while sessions are open, but no longer than
+.B \-\-force\-after
+hours (default 12). Run hourly by
+.I noisshd\-update.timer
+when automatic updates are on.
+.TP
+.B install\-service
+Write
+.I ~/.config/systemd/user/noisshd.service
+running this binary with
+.B \-\-listen
+.I ADDR
+(default 0.0.0.0:51820), unless that unit exists already (then it is kept;
+.B \-\-replace
+rewrites it), and enable and start it with
+.BR "systemctl \-\-user" .
+.B \-\-auto\-update
+also installs and starts
+.I noisshd\-update.service
+and
+.IR noisshd\-update.timer ,
+which run
+.B self\-update \-\-when\-idle
+about every hour; it requires the release\-signing key. Without
+.B \-\-auto\-update
+or
+.BR \-\-no\-auto\-update ,
+the user is asked on a terminal (default no); automatic updates are never
+turned on otherwise.
 .SH SECURITY
 Client and server authenticate each other inside the handshake: an
 unauthorized client key fails the handshake, before any session, stream or
@@ -120,7 +247,18 @@ so an account with a restricted or disabled shell gets nothing more through
 them. An unknown option is an error:
 .B noisshd
 does not start with a mistyped setting ignored.
+.PP
+Upgrades only install releases signed with the release\-signing key built into
+the binary (the signature covers the version and platform too); an unsigned or
+altered release, or an older one, is refused. The
+.I authorized_keys
+permission check is never relaxed by an upgrade: it is fixed only when asked.
 .SH ENVIRONMENT
+.TP
+.B NOISSH_RELEASE_URL
+Where releases are downloaded from (default
+.IR https://github.com/gedigi/noissh/releases );
+a mirror must serve the same signed files.
 .TP
 .B NOISSH_CC
 Congestion control for the data this side sends: BBR by default (keeps
@@ -139,9 +277,30 @@ Server public key.
 Allowed client public keys, one
 .I noissh-x25519 <base64>
 per line.
+.TP
+.I <config>/noisshd.status
+The standing daemon's pid and open session count.
+.TP
+.I <config>/self\-update.pending
+The release
+.B self\-update
+is waiting to install, and since when.
+.TP
+.I <config>/noisshd.log
+Output of a daemon restarted by
+.B upgrade
+without systemd.
+.TP
+.I ~/.config/systemd/user/noisshd.service
+.TQ
+.I ~/.config/systemd/user/noisshd\-update.timer
+Units written by
+.BR install\-service .
 .SH SEE ALSO
 .BR noissh (1),
 .BR sshd (8),
-.BR pam (8)
+.BR pam (8),
+.BR systemctl (1),
+.BR minisign (1)
 .SH AUTHOR
 Gerardo Di Giacomo.

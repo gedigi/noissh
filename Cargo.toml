@@ -27,6 +27,8 @@ quinn-proto = { version = "0.11", default-features = false }
 # Batched UDP I/O for QUIC: GSO/GRO, sendmmsg/recvmmsg and ECN behind a safe
 # API (Linux; plain sendmsg/recvmsg elsewhere).
 quinn-udp = { version = "0.6", default-features = false }
+# Verifies release signatures (minisign, Ed25519) for upgrades. No dependencies.
+minisign-verify = "0.3"
 bytes = "1"
 # Primitives for noise-quic's QUIC packet/header protection and key derivation;
 # already in the tree via snow.
@@ -37,7 +39,7 @@ chacha20poly1305 = { version = "0.10", default-features = false }
 # its private key (so the private key file need not also store the public key).
 curve25519-dalek = { version = "4.1", default-features = false }
 vte = { version = "0.15", default-features = false } # core Parser/Perform only (no `ansi` layer)
-nix = { version = "0.31", default-features = false, features = ["term", "fs", "user", "poll", "hostname"] }
+nix = { version = "0.31", default-features = false, features = ["term", "fs", "user", "poll", "hostname", "signal", "process"] }
 base64 = { version = "0.22", default-features = false, features = ["std"] }
 getrandom = "0.4"
 thiserror = "2"
@@ -113,6 +115,7 @@ proto = { workspace = true }
 noise-quic = { workspace = true }
 quinn-proto = { workspace = true }
 quinn-udp = { workspace = true }
+minisign-verify = { workspace = true }
 bytes = { workspace = true }
 nix = { workspace = true }
 base64 = { workspace = true }
@@ -123,6 +126,11 @@ daemonize = "0.5.0"
 # Safe signal handling (flag registration only) to restore the terminal when the
 # interactive client is killed by a signal.
 signal-hook = { version = "0.3", default-features = false }
+
+[dev-dependencies]
+# Tests sign fake releases with real minisign signatures (tests/support/sign.rs).
+ed25519-dalek = "2"
+blake2 = { workspace = true }
 
 [lints]
 workspace = true

@@ -47,6 +47,28 @@ Runs the standalone server daemon on UDP port 51820 with sensible sandboxing.
 Adjust `User=`, `ExecStart=` path, and the `--listen` address/port in the unit
 to taste. If you install the binary elsewhere, update `ExecStart=` accordingly.
 
+**Upgrading.** Installing a new binary doesn't change the running daemon until
+it restarts, and from 0.8 a daemon refuses a group/world-writable
+`authorized_keys`, so check before restarting:
+
+```sh
+sudo -u noissh /usr/local/bin/noisshd.new --check   # problems and fixes, if any
+sudo install -m 0755 noisshd.new /usr/local/bin/noisshd
+sudo systemctl restart noisshd
+```
+
+`noisshd upgrade` (and `noissh --upgrade-server`) automate this, with
+rollback, for a daemon run by the user who runs the upgrade, which is the
+setup of a systemd **user** service (`noisshd install-service` writes one).
+With this system unit, the daemon's configuration belongs to the `noissh`
+user while the binary belongs to root: run as root, the upgrade sees root's
+configuration, notices the daemon answers with another host key, and stops
+without changing anything.
+
+For a per-user daemon without root, `noisshd install-service [--auto-update]`
+writes and starts `~/.config/systemd/user/noisshd.service` (see the user
+guide, "Running noisshd under systemd" and "Upgrading").
+
 ## Homebrew (placeholder)
 
 A formula is not published yet. Planned outline:

@@ -316,3 +316,50 @@ fn client_reconnects_after_the_connection_times_out() {
     );
     assert_eq!(server.session_count(), 1);
 }
+
+#[test]
+fn a_restarted_server_resets_old_connections_at_once() {
+    // A daemon restarted (an upgrade) with the same host key derives the same
+    // stateless-reset key, so the first packet a client sends to the new
+    // process draws a stateless reset: the client learns its connection is
+    // gone in one round trip instead of waiting out the idle timeout.
+    let kp = generate_keypair().unwrap();
+    let server_kp = generate_keypair().unwrap();
+    let mut authorized = AuthorizedKeys::new();
+    authorized.add(PublicKey::from_bytes(&kp.public).unwrap(), "test");
+    let cmd = vec![
+        "/bin/sh".into(),
+        "-c".into(),
+        "printf 'UP\\n'; sleep 5".into(),
+    ];
+    let mut server = ServerCore::new(
+        server_kp.clone(),
+        authorized.clone(),
+        Box::new(LocalLogin),
+        Some(cmd.clone()),
+    );
+    let addr: SocketAddr = "10.0.0.1:5000".parse().unwrap();
+    let mut client = connect(&mut server, &kp, addr);
+    assert!(pump_until_marker(&mut server, &mut client, addr, "UP"));
+    drop(server); // the old process exits
+
+    // The new process: same host key, no memory of the old connection.
+    let mut restarted = ServerCore::new(server_kp, authorized, Box::new(LocalLogin), Some(cmd));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while client.lost_reason().is_none() && Instant::now() < deadline {
+        for ping in client.keepalive() {
+            for (a, out) in restarted.handle_packet(addr, &ping) {
+                if a == addr {
+                    let _ = client.handle_packet(&out);
+                }
+            }
+        }
+        let _ = client.tick();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let reason = client.lost_reason().map(str::to_string);
+    assert!(
+        reason.as_deref().is_some_and(|r| r.contains("reset")),
+        "the client should learn of the restart from a stateless reset, got {reason:?}"
+    );
+}
