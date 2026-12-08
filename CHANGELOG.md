@@ -6,6 +6,15 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+
+- **snow 0.10.3** (RUSTSEC-2026-0626: a failed handshake step didn't roll
+  back its cipher state, allowing an unauthenticated denial of service and
+  possibly leaking an encrypted public key) and **curve25519-dalek 5.1**
+  (RUSTSEC-2026-0620: wrong scalar multiplication in the AVX-512 backend).
+  snow is built with only the primitives noissh uses (25519, ChaChaPoly,
+  BLAKE2s).
+
 ### Added
 
 - **`noissh --upgrade-server [user@]host` upgrades a server's daemon in one
