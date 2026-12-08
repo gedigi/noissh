@@ -237,6 +237,8 @@ pub struct ServerCore {
     ever_active: bool,
     detach_grace: Duration,
     reattach_silence: Duration,
+    /// The version announced to clients (this build's; tests override it).
+    announced_version: String,
     /// Handshakes in progress above which new clients get a Retry.
     retry_above: usize,
     /// Stream lifecycle events surfaced to the driver, tagged by session.
@@ -285,7 +287,12 @@ impl ServerCore {
         let crypto = Arc::new(noise_quic::ServerConfig::new(private, check));
         let cfg = Self::server_config(crypto.clone(), idle);
         ServerCore {
-            endpoint: Endpoint::new(quic::endpoint_config(), Some(cfg), true, None),
+            endpoint: Endpoint::new(
+                quic::server_endpoint_config(&private),
+                Some(cfg),
+                true,
+                None,
+            ),
             crypto,
             public: keypair.public.clone(),
             login,
@@ -299,6 +306,7 @@ impl ServerCore {
             ever_active: false,
             detach_grace: DETACH_GRACE,
             reattach_silence: REATTACH_SILENCE,
+            announced_version: env!("CARGO_PKG_VERSION").to_string(),
             retry_above: RETRY_ABOVE,
             stream_events: Vec::new(),
             remote_forward_requests: Vec::new(),
@@ -403,6 +411,12 @@ impl ServerCore {
     /// Use the portable local-login backend running the current user's shell.
     pub fn local(keypair: Keypair, authorized: AuthorizedKeys) -> Self {
         ServerCore::new(keypair, authorized, Box::new(LocalLogin), None)
+    }
+
+    /// Announce `version` instead of this build's (tests of version checks).
+    pub fn with_announced_version(mut self, version: &str) -> Self {
+        self.announced_version = version.to_string();
+        self
     }
 
     /// Force a fixed command instead of the login shell (deterministic tests).
@@ -586,7 +600,7 @@ impl ServerCore {
                         s.established = true;
                         s.client_key = quic::peer_key(conn);
                         self.ever_active = true;
-                        let v = ControlMsg::ServerVersion(env!("CARGO_PKG_VERSION").to_string());
+                        let v = ControlMsg::ServerVersion(self.announced_version.clone());
                         s.streams
                             .send_frame(conn, &Frame::Control { data: v.encode() });
                     }

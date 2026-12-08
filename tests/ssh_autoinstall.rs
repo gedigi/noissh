@@ -2,7 +2,7 @@
 //!
 //! A stateful fake `ssh` simulates a remote where `noisshd` is initially absent:
 //! the first invocation reports "command not found" (exit 127); the installer
-//! invocation (recognised by its `NOISSH_BIN_DIR` setting) saves the script it
+//! invocation (recognised by its `NOISSH_DEFAULT_BIN_DIR` setting) saves the script it
 //! is sent on stdin as a marker; and the
 //! retry — now that the marker exists — runs the real `noisshd`. The bootstrap
 //! must detect the missing command, run the installer, retry, and connect.
@@ -27,7 +27,7 @@ fn bootstrap_installs_missing_noisshd_then_connects() {
     let fake_ssh = dir.join("fake-ssh");
 
     // The fake ssh: args are `<target> <cmd...>`.
-    //  - an installer invocation (sets NOISSH_BIN_DIR) saves its stdin (the
+    //  - an installer invocation (sets NOISSH_DEFAULT_BIN_DIR) saves its stdin (the
     //    installer script, sent over the connection) as the marker;
     //  - a noisshd invocation before the marker exists fails 127;
     //  - after the marker exists it runs the real noisshd one-shot.
@@ -36,7 +36,7 @@ fn bootstrap_installs_missing_noisshd_then_connects() {
         "#!/bin/sh\n\
          all=\"$*\"\n\
          case \"$all\" in\n\
-           *NOISSH_BIN_DIR*) cat > \"$NOISSH_TEST_MARKER\"; exit 0 ;;\n\
+           *NOISSH_DEFAULT_BIN_DIR*) cat > \"$NOISSH_TEST_MARKER\"; exit 0 ;;\n\
          esac\n\
          if [ ! -f \"$NOISSH_TEST_MARKER\" ]; then\n\
            echo 'sh: 1: noisshd: not found' >&2\n\

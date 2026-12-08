@@ -150,8 +150,12 @@ client                                         server
   through `Session::peer_identity` as `noise_quic::PeerIdentity`.
 - **Retry integrity tag**: ChaCha20-Poly1305 with a fixed noissh key over the
   RFC 9001 §5.8 pseudo-packet. **Stateless reset and address-validation
-  tokens**: keyed BLAKE2s and per-token ChaCha20-Poly1305 keys derived from
-  random per-process secrets (`Blake2sHmac`, `TokenKey`).
+  tokens**: keyed BLAKE2s and per-token ChaCha20-Poly1305 keys (`Blake2sHmac`,
+  `TokenKey`). Address-validation keys are random per process. Since 0.9 the
+  server's stateless-reset key, and the key of its connection-id generator,
+  are derived from its static private key (`Blake2sHmac::from_secret`,
+  `kdf_label`), so a daemon restarted by an upgrade resets the old process's
+  connections at once; clients keep a random reset key.
 
 Tests (`cargo test -p noise-quic`): a full handshake between two in-memory
 quinn-proto endpoints carrying a 200 KB stream and datagrams; rejection of an

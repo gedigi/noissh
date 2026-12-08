@@ -656,6 +656,9 @@ pub struct Client {
     /// Live agent-forwarding connections (client side), keyed by stream id.
     agent_conns:
         std::collections::HashMap<u64, crate::forward::ForwardConn<std::os::unix::net::UnixStream>>,
+    /// `(known_hosts label, ssh target)` of a server whose version to check
+    /// once it arrives (see [`Client::set_version_notice`]); `None` once done.
+    version_notice: Option<(String, String)>,
 }
 
 impl Client {
@@ -713,6 +716,32 @@ impl Client {
         )
     }
 
+    /// Ask the server at `addr` for its host key, revealing nothing about
+    /// this side: a throwaway client key, nothing pinned and no trust on
+    /// first use, so the handshake stops after the server's message 2 (which
+    /// carries its key) and before any identity of ours is sent.
+    pub fn probe_host_key(addr: SocketAddr, timeout: Duration) -> Result<[u8; 32], RuntimeError> {
+        let throwaway = noise_core::generate_keypair()?;
+        match Self::connect_with_trust(
+            &throwaway,
+            KnownHosts::new(),
+            "probe",
+            addr,
+            24,
+            80,
+            DisplayMode::Never,
+            false,
+            None,
+            timeout,
+            false,
+        ) {
+            Err(RuntimeError::UnknownHostKey { key, .. }) => Ok(key),
+            Err(e) => Err(e),
+            // Can't happen (nothing is pinned), but never treat it as a key.
+            Ok(_) => Err(RuntimeError::Handshake),
+        }
+    }
+
     /// Like [`Client::connect_with`]; with `accept_new_hosts = false` a server
     /// whose key isn't in `known` is not trusted on first use: the connection
     /// fails with [`RuntimeError::UnknownHostKey`] (before anything but the
@@ -759,6 +788,7 @@ impl Client {
             server_addr,
             agent_sock,
             agent_conns: std::collections::HashMap::new(),
+            version_notice: None,
         };
         client.send_dgram(&first)?;
         // Drive the handshake to completion within the connect timeout.
@@ -771,6 +801,11 @@ impl Client {
             client.pump_once()?;
         }
         Ok(client)
+    }
+
+    /// The server's UDP address.
+    pub fn server_addr(&self) -> SocketAddr {
+        self.server_addr
     }
 
     pub fn core(&self) -> &ClientCore {
@@ -1257,6 +1292,29 @@ impl Client {
     /// any replies. Returns true if any datagram was processed. Receive errors
     /// are treated as "nothing right now" (transient) rather than fatal, so a
     /// network outage doesn't tear the session down.
+    /// Once the server announces its version, tell the user (once per server
+    /// and version, on stderr) if it is older than this client. For sessions
+    /// that don't own the terminal (commands, forwards, VS Code): never asks.
+    pub fn set_version_notice(&mut self, label: &str, target: &str) {
+        self.version_notice = Some((label.to_string(), target.to_string()));
+        self.check_version_notice();
+    }
+
+    fn check_version_notice(&mut self) {
+        if self.version_notice.is_none() {
+            return;
+        }
+        let Some(v) = self.core.server_version().map(str::to_string) else {
+            return;
+        };
+        if let Some((label, target)) = self.version_notice.take()
+            && let Some(msg) =
+                crate::notice::notice_once(&crate::notice::store_path(), &label, &target, &v)
+        {
+            eprintln!("{msg}");
+        }
+    }
+
     pub fn recv_and_handle(&mut self) -> Result<bool, RuntimeError> {
         let mut replies = Vec::new();
         let mut failure = None;
@@ -1284,6 +1342,7 @@ impl Client {
         self.io.flush();
         let out = self.core.tick_batches();
         self.io.send(out);
+        self.check_version_notice();
         match self.core.take_failure() {
             Some(e) => Err(e),
             None => Ok(()),

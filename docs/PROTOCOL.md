@@ -31,6 +31,14 @@ default). QUIC provides what noissh needs from a transport:
   client returns the Retry token (proving it receives at its address). At most
   256 handshakes are in progress at a time, separately from up to 512
   established sessions, and a handshake not done within 10 s is dropped.
+- **Stateless reset**: the server derives its stateless-reset key and the key
+  of its connection-id generator from its static private key (keyed BLAKE2s
+  with the labels `noissh stateless reset v1` and `noissh connection id v1`).
+  A daemon restarted with the same host key therefore recognizes the
+  connection ids of the process it replaced and answers their packets with a
+  stateless reset, so clients learn at once that their connection is gone
+  (instead of after the idle timeout) and reconnect. Clients use a random
+  reset key.
 - **ECN** marks are read and set, so congestion control can react to them; on
   Linux, datagrams are sent and received in batches (GSO, `recvmmsg`/GRO).
 
@@ -211,8 +219,11 @@ reserved (a never-wired second-factor prompt, since removed).
   requests right after the handshake, and again on every reconnection.
   `agent` asks the server for an agent socket (`-A`). The server limits
   `rows` to 512 and `cols` to 2048 (here and in `Resize`).
-- The server sends `ServerVersion` as its first message on every connection;
-  a direct client uses it to offer upgrading an outdated standing daemon.
+- The server sends `ServerVersion` as its first message on every connection
+  (all versions since 0.7). A directly connected client that is newer tells
+  the user once per server and version, and on a terminal offers to upgrade
+  the daemon (`noissh --upgrade-server`). A server that sends no
+  `ServerVersion` is not checked.
 - When the shell exits, the server sends `Exit`; the client closes the
   connection. The server closes it itself 2 s later if the client hasn't.
 - `Bye` ends the session like a close does; current clients close the

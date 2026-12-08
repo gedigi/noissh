@@ -257,6 +257,41 @@ client over the SSH connection; it does not fetch the script on the remote. The
 installer then downloads the release matching the client's version and checks
 its SHA-256.
 
+Since 0.9, each archive also carries a **minisign signature** (`.minisig`)
+made by the release workflow with the project's release-signing key. The
+public key is built into `noissh` and `noisshd` (`src/release.rs`), and the
+signed trusted comment names the version and the archive
+(`noissh v<version> noissh-<target>.tar.gz`), so a signature can't be moved to
+another platform's archive or an older release be offered as a newer one.
+Every upgrade path verifies it before anything is installed:
+`noissh --upgrade-server` (on the client, before the archive is copied to the
+server), `noisshd upgrade` and `noisshd self-update`. An archive that doesn't
+verify, an unsigned one, or one older than the installed version (without
+`--allow-downgrade`) is refused. A build without the key (a source build of an
+unreleased version) can't upgrade or turn on automatic updates. The secret key
+lives only in the repository's `MINISIGN_SECRET_KEY` Actions secret; the
+workflow refuses to publish a release it can't sign, or whose signature
+doesn't verify with the key built into that release.
+
+**Upgrades and automatic updates.** An upgrade never weakens the daemon's
+checks: if the new version would refuse the configuration (for example a
+group-writable `authorized_keys`), nothing is changed until the permissions
+are fixed, and they are fixed (`chmod go-w`, never anything else) only when
+the user agrees, on a terminal or with `--fix-permissions`; `self-update`
+never fixes them. Before changing anything the upgrade checks that the running
+daemon answers with the host key of the configuration it checked, so it can't
+apply another user's verdict or permission fixes. The previous binary is kept
+(`noisshd.prev`) and restored if the new daemon doesn't answer with the same
+host key. Automatic updates are off unless the user turns them on
+(`noisshd install-service --auto-update`, or a yes to its one question); they
+run as the daemon's user, from a systemd user timer. Turning them on means
+trusting future releases signed with the project key: a stolen signing key
+could push code to every server that opted in, within a day.
+
+The direct-connection version notice uses the version the server announces
+inside the encrypted session (`ServerVersion`); it only produces a message
+and an offer, and the upgrade it offers is verified like any other.
+
 Caveats and remaining trust assumptions:
 
 - The `curl … | sh` convenience installer trusts TLS for the initial fetch of

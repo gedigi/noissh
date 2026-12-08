@@ -23,7 +23,7 @@ use noissh::config::{
     save_known_hosts,
 };
 use noissh::tty::{RawMode, Renderer, TtyWriter, terminal_size};
-use noissh::{RuntimeError, ssh};
+use noissh::{RuntimeError, notice, ssh, upgrade_remote};
 use predict::DisplayMode;
 use proto::XferRequest;
 
@@ -109,6 +109,13 @@ struct Args {
     /// `--accept-new-host-key`: pin a direct server's key on first use
     /// without asking.
     accept_new_host_key: bool,
+    /// `--upgrade-server`: upgrade the host's noisshd over SSH, then exit.
+    upgrade_server: bool,
+    /// `--fix-permissions`: let `--upgrade-server` fix a group/other-writable
+    /// authorized_keys without asking.
+    fix_permissions: bool,
+    /// `--release vX.Y.Z`: the release `--upgrade-server` installs.
+    release: Option<String>,
 }
 
 /// Parse a `-L` spec `LPORT:HOST:PORT` into (local_port, "HOST:PORT").
@@ -183,6 +190,15 @@ Options:
                         over SSH (like ssh-copy-id), then exit
   --forget-host HOST    remove the pinned server key(s) for HOST, then exit
                         (recovers from an intentional server re-key)
+  --upgrade-server      upgrade the host's noisshd over SSH, then exit: verify
+                        the signed release here, check it accepts the daemon's
+                        configuration, swap it in, restart the running daemon
+                        (systemd or not), confirm its host key, roll back if
+                        it doesn't come up
+  --release vX.Y.Z      the release --upgrade-server installs (default: this
+                        client's version)
+  --fix-permissions     let --upgrade-server fix a group/other-writable
+                        authorized_keys (chmod go-w) without asking
   -v, --verbose         narrate the connection sequence (diagnose connect hangs)
   -- <ssh args ...>     pass remaining args to ssh (only with the bootstrap)
   -h, --help            print this help and exit
@@ -257,6 +273,9 @@ fn parse_args() -> Args {
         null_stdin: false,
         ssh_config: None,
         accept_new_host_key: false,
+        upgrade_server: false,
+        fix_permissions: false,
+        release: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
@@ -284,6 +303,9 @@ fn parse_args() -> Args {
             "--forget-host" => a.forget_host = Some(string_value(it.next(), "--forget-host")),
             "--no-install" => a.no_install = true,
             "--accept-new-host-key" => a.accept_new_host_key = true,
+            "--upgrade-server" => a.upgrade_server = true,
+            "--fix-permissions" => a.fix_permissions = true,
+            "--release" => a.release = Some(string_value(it.next(), "--release")),
             "--forward-agent" => a.forward_agent = true,
             "--port" => a.port = port_value(it.next(), "--port"),
             "--server-cmd" => a.server_cmd = string_value(it.next(), "--server-cmd"),
@@ -586,6 +608,32 @@ fn run() -> Result<(), RuntimeError> {
 
     let label = format!("{host}:{}", args.port);
     let known = load_known_hosts(&kh_path)?;
+
+    // `--upgrade-server`: upgrade the host's noisshd over SSH, then exit.
+    if args.upgrade_server {
+        let probe = (host.as_str(), args.port)
+            .to_socket_addrs()
+            .ok()
+            .and_then(|mut a| a.next())
+            .map(|addr| (addr, known.get(&label).map(|k| k.0)));
+        upgrade_remote::upgrade_server(&upgrade_remote::RemoteUpgrade {
+            target: target.clone(),
+            ssh_args: args.ssh_args.clone(),
+            release: args.release.clone(),
+            fix_permissions: args.fix_permissions,
+            interactive: std::io::stdin().is_terminal(),
+            signing_key: upgrade_remote::pinned_key()?,
+            probe,
+            remote_args: Vec::new(),
+            ssh_program: None,
+            release_base: None,
+        })?;
+        eprintln!(
+            "noissh: {target} upgraded. Open sessions are reset and reconnect on their own (an \
+             interactive session gets a new shell)."
+        );
+        return Ok(());
+    }
     // Only attempt a direct connection when explicitly asked (`--direct`) or when
     // we already trust a standing server on this host:port (a known_hosts pin).
     // Otherwise go straight to the SSH bootstrap: the conventional port may be
@@ -771,18 +819,55 @@ fn run() -> Result<(), RuntimeError> {
         save_known_hosts(&kh_path, &client.core().known_hosts())?;
     }
 
-    // On a direct interactive connection, learn the standing daemon's version
-    // (sent in-session) and, if it's older than us, offer to upgrade it — the
-    // same prompt the SSH bootstrap gives. Gated to interactive + a real terminal
-    // so scripts/transfers/forwards never pause; the brief wait is hidden by the
-    // terminal setup that follows. `--no-install` opts out.
-    if connected_direct
-        && want_shell
-        && !args.no_install
-        && std::io::stdin().is_terminal()
-        && let Some(remote_v) = client.wait_for_server_version(DIRECT_VERSION_WAIT)
-    {
-        ssh::maybe_offer_direct_upgrade(&target, &args.ssh_args, &remote_v);
+    // On a direct connection, check the standing daemon's version (its first
+    // message in the session). An older one is reported once per server and
+    // version, with the command that upgrades it. An interactive session on a
+    // terminal learns it before the screen is taken over (the brief wait is
+    // hidden by the terminal setup) and is offered the upgrade; any other
+    // session (a command, forwards, VS Code) prints the one-line notice when
+    // the version arrives, and never prompts. `--no-install` turns the offer
+    // off.
+    if connected_direct {
+        let interactive = want_shell && std::io::stdin().is_terminal();
+        if interactive {
+            if let Some(remote_v) = client.wait_for_server_version(DIRECT_VERSION_WAIT)
+                && let Some(msg) =
+                    notice::notice_once(&notice::store_path(), &label, &target, &remote_v)
+            {
+                eprintln!("{msg}");
+                if !args.no_install
+                    && notice::offer(
+                        &format!("noissh: upgrade noisshd on {host} now?"),
+                        true,
+                        notice::stdin_line,
+                    )
+                {
+                    let addr = client.server_addr();
+                    let pinned = client.core().known_hosts().get(&label).map(|k| k.0);
+                    match upgrade_remote::pinned_key().and_then(|key| {
+                        upgrade_remote::upgrade_server(&upgrade_remote::RemoteUpgrade {
+                            target: target.clone(),
+                            ssh_args: args.ssh_args.clone(),
+                            release: None,
+                            fix_permissions: false,
+                            interactive: true,
+                            signing_key: key,
+                            probe: Some((addr, pinned)),
+                            remote_args: Vec::new(),
+                            ssh_program: None,
+                            release_base: None,
+                        })
+                    }) {
+                        Ok(()) => eprintln!(
+                            "noissh: upgraded; this session reconnects to the new daemon."
+                        ),
+                        Err(e) => eprintln!("noissh: upgrade not done: {e}"),
+                    }
+                }
+            }
+        } else {
+            client.set_version_notice(&label, &target);
+        }
     }
 
     if !command.is_empty() {

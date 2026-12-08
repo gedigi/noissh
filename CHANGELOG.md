@@ -4,6 +4,66 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project aims to
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Security
+
+- **snow 0.10.3** (RUSTSEC-2026-0626: a failed handshake step didn't roll
+  back its cipher state, allowing an unauthenticated denial of service and
+  possibly leaking an encrypted public key) and **curve25519-dalek 5.1**
+  (RUSTSEC-2026-0620: wrong scalar multiplication in the AVX-512 backend).
+  snow is built with only the primitives noissh uses (25519, ChaChaPoly,
+  BLAKE2s).
+
+### Added
+
+- **`noissh --upgrade-server [user@]host` upgrades a server's daemon in one
+  command.** Over SSH, it verifies the signed release on your machine, checks
+  that the new `noisshd` accepts the running daemon's configuration (and
+  offers to fix a group/world-writable `authorized_keys` rather than letting
+  the new version refuse to start), replaces the binary the daemon really runs
+  (found through its systemd unit or `/proc`), restarts it (`systemctl
+  restart`, or the plain process), confirms it answers with the same host key,
+  and rolls back if it doesn't. `--release` picks another release,
+  `--fix-permissions` fixes without asking.
+- **`noisshd upgrade`** does the same on the server (latest release, or
+  `--version`; `--apply --binary PATH` for a binary you have; `--dry-run`).
+  **`noisshd --check`** reports whether the daemon would start with its
+  options, every problem and its fix.
+- **Automatic updates, opt-in:** `noisshd install-service --auto-update`
+  installs a systemd user service and an hourly `noisshd-update.timer` running
+  `noisshd self-update --when-idle`: a new signed release is installed and the
+  daemon restarted once its sessions have closed (or after 12 hours), with the
+  same checks and rollback. `noisshd install-service` asks once on a terminal;
+  automatic updates are never on otherwise. An existing `noisshd.service` is
+  kept unless `--replace`.
+- **Direct connections now check the server's version.** A daemon older than
+  the client is named once per server and version, with the command that
+  upgrades it; an interactive session on a terminal is also asked whether to
+  upgrade now (never without a terminal).
+- **Releases are signed** (minisign, `.minisig` next to each archive); the
+  signing key is built into the binaries, and the signature covers the version
+  and platform. Upgrades install only releases that verify; older releases
+  are refused.
+
+### Changed
+
+- **A restarted daemon resets its old connections at once.** Its
+  stateless-reset and connection-id keys now derive from the host key, so a
+  client of the previous process gets a reset on its next packet and an
+  interactive session reconnects within a round trip (to a new shell)
+  instead of waiting out the 60-second idle timeout.
+- **The installer upgrades where `noisshd` already is.** With a daemon
+  running, it installs next to that daemon's binary (else where `noisshd` is
+  on the `PATH`) and hands the daemon to the new `noisshd upgrade --apply`
+  (preflight, swap, restart, rollback), asking first on a terminal;
+  `--fix-permissions` lets it fix permissions. `NOISSH_RELEASE_URL` points it
+  at a mirror. The SSH bootstrap's auto-install no longer forces
+  `~/.local/bin`.
+- Accepting the SSH bootstrap's upgrade offer now upgrades and restarts a
+  standing daemon on the host too, instead of only replacing the binary on
+  disk.
+
 ## [0.8.0]
 
 ### Security

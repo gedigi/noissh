@@ -29,7 +29,10 @@ This guide covers installing, connecting, configuring, and troubleshooting.
 - [Scrollback and long output](#scrollback-and-long-output)
 - [Windows](#windows)
 - [Command reference](#command-reference)
-- [Upgrading from 0.6 to 0.7](#upgrading-from-06-to-07)
+- [Upgrading](#upgrading)
+  - [Upgrading a server in one command](#upgrading-a-server-in-one-command)
+  - [Automatic updates](#automatic-updates)
+  - [Upgrading from 0.6 to 0.7](#upgrading-from-06-to-07)
 - [Troubleshooting](#troubleshooting)
 
 ## Install
@@ -102,6 +105,20 @@ ask on, the connection is refused; pass `--accept-new-host-key` to pin a new
 key without being asked (for scripts, when you accept that risk). A later key
 change aborts the connection with a `HOST KEY MISMATCH` error.
 
+Once connected, the daemon tells the client its version inside the encrypted
+session (every daemon since 0.7 does). When it is older than your client, noissh says so once per
+server and version (remembered in `~/.config/noissh/upgrade-notices`):
+
+```
+noissh: host:51820 runs noisshd 0.8.0; 0.9.0 is available (it may include security fixes) — upgrade it with: noissh --upgrade-server user@host
+```
+
+In an interactive session on a terminal it also asks whether to upgrade it
+now (`[y/N]`, default no; `--no-install` turns the question off). Scripts and
+tools without a terminal only get the line on stderr, never a question. A
+daemon that doesn't report its version is not checked, and nothing is shown.
+See [Upgrading](#upgrading).
+
 ### SSH bootstrap (the automatic fallback)
 
 This is what noissh falls back to when the direct attempt finds no daemon, and
@@ -132,7 +149,8 @@ If the remote does not have `noisshd` yet, the bootstrap installs it for you
 automatically: noissh runs its installer over the same SSH session (the script
 is the one built into your client, sent over SSH, not downloaded on the remote),
 which detects the remote OS/arch, downloads the matching prebuilt release binary,
-verifies its SHA-256 checksum, and installs it into `~/.local/bin`. Installer
+verifies its SHA-256 checksum, and installs it where `noisshd` already is
+(next to a running daemon's binary), otherwise into `~/.local/bin`. Installer
 progress streams to your terminal, then the handshake is retried using that path
 and the connection proceeds. This applies only to the default server command; it
 is skipped when `--server-cmd` is set to something custom. Pass `--no-install` to
@@ -142,10 +160,16 @@ neither, it can only build from source, which needs `cargo` there.)
 
 If the remote `noisshd` is already installed but older than your client, noissh
 asks whether to upgrade it — `[y/N]`, defaulting to no. Decline and it connects to
-the existing version as usual. Accept and it reinstalls via the same installer;
-the new version takes effect on your **next** connection, while the current
-session continues on the existing one (reconnecting immediately would collide with
-the one-shot still holding the pinned UDP port). The prompt never appears when
+the existing version as usual. Accept and it upgrades the server the way
+[`noissh --upgrade-server`](#upgrading-a-server-in-one-command) does: the signed
+release is verified, checked against the configuration of a standing daemon if
+one runs there, swapped in, and that daemon is restarted (rolled back if it
+doesn't come up). For releases published before signing existed, it falls back
+to the installer, which also upgrades and restarts a running daemon it finds
+(and says so). The new version serves your **next** bootstrapped connection,
+while the current session continues on the existing one-shot server
+(reconnecting immediately would collide with it holding the pinned UDP port).
+The prompt never appears when
 stdin is not a terminal (so scripts don't block) or when `--no-install` is set. A
 `noisshd` older than v0.4.11 doesn't report its version, so you won't be prompted
 for it until it has been upgraded once.
@@ -245,7 +269,23 @@ noisshd --one-shot --authorize <base64 client pubkey> [--bind 0.0.0.0:0] [--comm
 
 ### Running noisshd under systemd
 
-A ready-to-use unit ships in [`contrib/noisshd.service`](../contrib/noisshd.service).
+The quickest way, as your own user (no root):
+
+```sh
+noisshd install-service            # asks whether to turn on automatic updates
+noisshd install-service --auto-update
+sudo loginctl enable-linger "$USER"   # keep it running while you're logged out
+```
+
+This writes `~/.config/systemd/user/noisshd.service` running the `noisshd`
+binary you invoked with `--listen 0.0.0.0:51820` (`--listen ADDR` to change
+it), then runs `systemctl --user daemon-reload` and `enable --now`. A unit that
+already exists is kept as it is (its flags and binary path), unless you pass
+`--replace`. `--auto-update` also installs and starts `noisshd-update.timer`
+(see [Automatic updates](#automatic-updates)); without `--auto-update` or
+`--no-auto-update`, it asks on a terminal and defaults to no.
+
+A ready-to-use system unit ships in [`contrib/noisshd.service`](../contrib/noisshd.service).
 It runs `noisshd --listen 0.0.0.0:51820` as a dedicated unprivileged user with
 sandboxing (`NoNewPrivileges`, `ProtectSystem=strict`, `Restart=on-failure`,
 and friends).
@@ -279,6 +319,13 @@ systemctl --user daemon-reload
 systemctl --user enable --now noisshd
 sudo loginctl enable-linger "$USER"   # keep it running while you're logged out
 ```
+
+To upgrade a daemon run by systemd, use
+[`noissh --upgrade-server`](#upgrading-a-server-in-one-command) from your
+machine or `noisshd upgrade` on the server: they find the binary the unit
+really runs (its `ExecStart`, and `/proc/<pid>/exe`), replace that one, and
+restart the unit with `systemctl`. Installing a new binary by hand does not
+upgrade the running daemon until it restarts.
 
 The daemon notices changes to `authorized_keys` within a couple of seconds: a
 key you add can connect, and removing a key ends its sessions, with no restart.
@@ -374,6 +421,10 @@ Files live under `$XDG_CONFIG_HOME/noissh` (or `~/.config/noissh`):
 | `noisshd_key.pub` | server | server public key |
 | `authorized_keys` | server | allowed client public keys |
 | `config` | both | optional settings file (see below) |
+| `upgrade-notices` | client | servers already told about being outdated (`host version`) |
+| `noisshd.status` | server | the standing daemon's pid and open session count (for `self-update --when-idle`) |
+| `self-update.pending` | server | the release `self-update` is waiting to install, and since when |
+| `noisshd.log` | server | output of a daemon restarted by `noisshd upgrade` without systemd |
 
 ### Config file
 
@@ -647,6 +698,12 @@ noissh [OPTIONS] [user@]host [command ...] [-- <ssh args>]
   --copy-id       install your public key into the remote authorized_keys over
                   SSH (like ssh-copy-id), then exit
   --forget-host H remove the pinned server key(s) for host H, then exit
+  --upgrade-server  upgrade the host's noisshd over SSH, then exit (see
+                  "Upgrading a server in one command")
+  --release vX.Y.Z  the release --upgrade-server installs (default: this
+                  client's version)
+  --fix-permissions let --upgrade-server fix a group/other-writable
+                  authorized_keys (chmod go-w) without asking
   -v, --verbose   narrate the connection sequence (diagnose connect hangs)
   -h, --help      print usage and exit
   -V, --version   print the version and exit
@@ -675,6 +732,11 @@ CONNECT only.
 ```
 noisshd [--listen ADDR] [--key PATH] [--authorized-keys PATH] [--user NAME] [--command CMD ...] [-v]
 noisshd --one-shot --authorize <b64pub> [--bind ADDR] [--command CMD ...]
+noisshd --check [--listen ADDR] [--key PATH] [--authorized-keys PATH]
+noisshd upgrade [--version vX.Y.Z] [--fix-permissions] [--dry-run] [...]
+noisshd upgrade --apply [--binary PATH] [...]
+noisshd self-update [--when-idle] [--force-after HOURS] [--unit NAME]
+noisshd install-service [--listen ADDR] [--auto-update | --no-auto-update] [--replace]
   --listen ADDR        bind address (default 0.0.0.0:51820)
   -v, --verbose        log session lifecycle (established/ended, active count)
                        and fatal socket errors
@@ -692,9 +754,35 @@ noisshd --one-shot --authorize <b64pub> [--bind ADDR] [--command CMD ...]
   --authorize <b64>    the single client key to trust in one-shot mode
   --bind ADDR          bind address in one-shot mode (default 0.0.0.0:0; the
                        client asks for 51820 or --server-port)
+  --check              check that the daemon would start with these options
+                       (host key, authorized_keys permissions, address);
+                       print each problem and its fix; exit 0 if it would, 3
+                       if only permissions (fixable with chmod go-w) stop it,
+                       1 otherwise
   -h, --help           print usage and exit
   -V, --version        print the version and exit
 ```
+
+`noisshd upgrade` options (see [Upgrading](#upgrading)):
+
+```
+  --version vX.Y.Z    the release to download (default: the latest)
+  --apply             install a binary already verified (default: this one)
+                      instead of downloading
+  --binary PATH       with --apply, the binary to install
+  --fix-permissions   fix group/other-writable authorized_keys (chmod go-w)
+  --pid N             the daemon's process id (a daemon not run by systemd)
+  --unit NAME         systemd unit to look for (default noisshd.service)
+  --dry-run           report what would happen; change nothing
+  --allow-downgrade   allow installing an older version
+  --or-install PATH   with no daemon running, install the binary at PATH
+  --start-timeout S   seconds the restarted daemon has to answer (default 15)
+```
+
+Exit status: 0 upgraded, 3 stopped before changing anything because the new
+version would refuse the configuration and only `chmod go-w` fixes are
+needed, 4 the new daemon did not come up and the old one was restored, 1
+anything else.
 
 ### `noissh-keygen`
 
@@ -738,7 +826,104 @@ the meantime, the client runs well under **WSL**, and the **server** (`noisshd`)
 targets Unix hosts. If Windows support matters to you, please open or 👍 an
 issue so it can be prioritised.
 
-## Upgrading from 0.6 to 0.7
+## Upgrading
+
+Installing a new `noisshd` binary does not change a daemon that is already
+running: it keeps running the old code until it restarts. The commands below
+replace the right binary *and* restart the daemon, safely.
+
+### Upgrading a server in one command
+
+From your machine:
+
+```sh
+noissh --upgrade-server user@host
+```
+
+It works over SSH (the same login the bootstrap uses; options after `--` go to
+`ssh`) and does this:
+
+1. **Finds the platform** of the server (`uname`) and downloads that
+   platform's release archive for this client's version (`--release vX.Y.Z`
+   for another) **on your machine**.
+2. **Verifies the signature** of the archive with the release-signing key
+   built into your client (the signature also covers the version and the
+   platform, so an older release can't be passed off as a newer one). An
+   unsigned or altered archive is refused. Releases before 0.9 are not
+   signed, so they can't be installed this way.
+3. **Copies** the verified archive over SSH into a private temporary
+   directory on the server.
+4. **Checks** that the new `noisshd` accepts the running daemon's
+   configuration (`noisshd --check` with the daemon's own options: host key,
+   `authorized_keys`, listen address). If it would refuse it — typically an
+   `authorized_keys` that is group- or world-writable, which 0.8 and later
+   refuse — it shows each problem and its fix and, on a terminal, asks
+   whether to fix it (`chmod go-w`). Say no, or run it without a terminal,
+   and **nothing is changed**; `--fix-permissions` fixes without asking. The
+   permission check itself is never relaxed.
+5. **Finds the daemon** and the binary it really runs: the `noisshd.service`
+   systemd unit (user, then system; its `ExecStart` and `/proc/<pid>/exe`),
+   or else a standing `noisshd` process of the user. With no daemon running,
+   the new binary is installed where `noisshd` already is (or
+   `~/.local/bin`).
+6. **Swaps** the binary atomically, keeping the old one as `noisshd.prev`,
+   and replaces `noissh` next to it too.
+7. **Restarts** the daemon: `systemctl [--user] restart` for a unit;
+   otherwise it stops the process and starts the new binary with the same
+   arguments (its output goes to `~/.config/noissh/noisshd.log`).
+8. **Confirms** that the daemon answers on the same port with the **same
+   host key**, from the server and from your machine (against the key pinned
+   in your `known_hosts`). If the new daemon doesn't come up within 15
+   seconds, or answers with another key, the old binary is put back and the
+   old daemon restarted: you get `rolled back` and the reason.
+
+It ends with a report: old → new version, the binary replaced, what was
+fixed, what was checked, and how the daemon was restarted.
+
+On the server itself, `noisshd upgrade` does the same for the latest release
+(`--version vX.Y.Z` for another; `--dry-run` to see what it would do).
+`noisshd upgrade --apply --binary PATH` installs a binary you already have.
+
+**Open sessions.** The restart ends the daemon's sessions, but clients notice
+at once: the new daemon derives the same reset keys from the host key, so the
+first packet an old connection sends draws a reset instead of silence. An
+interactive `noissh` session then reconnects on its own and gets a **new
+shell** (the old shell ended with the old daemon; run `tmux` or `screen` on
+the server to keep work across restarts). Port forwards, file transfers and
+remote commands in progress end with an error and have to be started again.
+
+The in-place upgrade needs Linux on the server (it reads `/proc`). On macOS,
+install the new binaries and restart the daemon yourself.
+
+### Automatic updates
+
+Opt in on the server:
+
+```sh
+noisshd install-service --auto-update
+```
+
+This adds `noisshd-update.timer`, which runs `noisshd self-update
+--when-idle` about every hour. When a newer release is published it is
+downloaded, its signature verified (mandatory: a build without the
+release-signing key refuses to turn automatic updates on), checked against
+the daemon's configuration, swapped in and the daemon restarted, with the
+same rollback as above. With sessions open it waits until they have all
+closed, or at most 12 hours (`--force-after HOURS`), so a new release is
+installed within a day. If the new version would refuse the configuration,
+nothing is changed and the timer tries again next time: it never fixes
+permissions by itself (see the `self-update` log with
+`journalctl --user -u noisshd-update`). Automatic updates are off unless you
+turn them on; `systemctl --user disable --now noisshd-update.timer` turns
+them off again.
+
+The installer (`install.sh`) also upgrades in place: when a `noisshd` daemon
+runs, it installs where that daemon's binary is and hands the daemon to the
+new `noisshd upgrade --apply` (asking first on a terminal, `--fix-permissions`
+to fix permissions without asking). If you decline, the new binary is left as
+`noisshd.new` next to the old one, with the command to install it.
+
+### Upgrading from 0.6 to 0.7
 
 noissh 0.7 replaced its transport with QUIC (secured by the same Noise
 handshake and keys), so a 0.7 client and a 0.6 server can't talk to each
@@ -774,7 +959,27 @@ file are unchanged. Upgrade both ends:
   silently by design.
 - **`noisshd` refuses to start: "refusing to use …/authorized_keys".** The file
   or its directory is writable by group or others, so someone else could add a
-  key. Fix it as the message says (`chmod go-w`).
+  key. Fix it as the message says (`chmod go-w`). `noisshd --check` lists every
+  such problem with its fix.
+- **The daemon won't start after an upgrade (`authorized_keys` permissions).**
+  0.8 and later refuse a group- or world-writable `authorized_keys` (or
+  directory) that older versions accepted, so a daemon upgraded by hand and
+  restarted stops at once (`systemctl --user status noisshd` shows the
+  message). Fix the permissions (`chmod go-w ~/.config/noissh
+  ~/.config/noissh/authorized_keys`, or whatever `noisshd --check` prints) and
+  start it again. `noissh --upgrade-server` and `noisshd upgrade` check this
+  before changing anything, and offer the fix.
+- **`--upgrade-server` / `noisshd upgrade` says "rolled back".** The new
+  daemon didn't answer on its port with the same host key within the start
+  timeout, so the previous binary was restored and restarted. The report says
+  why; the new daemon's output is in `journalctl --user -u noisshd` (systemd)
+  or `~/.config/noissh/noisshd.log`. `--start-timeout S` gives a slow machine
+  more time.
+- **"this build has no release-signing key".** Upgrades and automatic updates
+  only install signed releases, and this binary was built without the key
+  that verifies them (a source build of an unreleased version). Install a
+  release build, or install the new binary yourself and run `noisshd upgrade
+  --apply --binary PATH` to restart the daemon on it safely.
 - **`the host key of … is not known`.** A direct connection met a server whose
   key isn't pinned and there was no terminal to ask you on. Connect once from a
   terminal to check and accept the key, or pass `--accept-new-host-key`.

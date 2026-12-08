@@ -156,7 +156,7 @@ fn failure_reason(output: &std::process::Output) -> String {
 }
 
 /// The `ssh` program, overridable via `$NOISSH_SSH` (tests / custom transports).
-fn ssh_prog() -> String {
+pub fn ssh_prog() -> String {
     std::env::var("NOISSH_SSH").unwrap_or_else(|_| "ssh".to_string())
 }
 
@@ -256,9 +256,10 @@ const INSTALLER: &str = include_str!("../install.sh");
 /// Install `noisshd` on the remote over SSH by running the installer (which
 /// detects the remote platform, fetches the matching release binary, and
 /// verifies its checksum). The script itself travels over SSH on stdin.
-/// Installs into `~/.local/bin` so the retry can invoke it by an absolute path
-/// regardless of the non-interactive `PATH`. Installer output streams to the
-/// user's terminal.
+/// Installs where noisshd already is (upgrading a running daemon in place,
+/// with its preflight and rollback), else into `~/.local/bin`, which the
+/// retry also looks in regardless of the non-interactive `PATH`. Installer
+/// output streams to the user's terminal.
 fn install_remote(target: &str, extra_ssh_args: &[String]) -> Result<(), RuntimeError> {
     use std::io::Write;
     // Pin the release the installer downloads (NOISSH_VERSION) to THIS
@@ -267,7 +268,7 @@ fn install_remote(target: &str, extra_ssh_args: &[String]) -> Result<(), Runtime
     // checksum). `$HOME` is expanded by the remote shell; the version is a
     // compile-time constant, single-quoted to keep it inert regardless.
     let remote = format!(
-        "NOISSH_VERSION='v{ver}' NOISSH_BIN_DIR=\"$HOME/.local/bin\" sh -s -- --yes",
+        "NOISSH_VERSION='v{ver}' NOISSH_DEFAULT_BIN_DIR=\"$HOME/.local/bin\" sh -s -- --yes",
         ver = env!("CARGO_PKG_VERSION")
     );
     let mut cmd = Command::new(ssh_prog());
@@ -402,8 +403,8 @@ fn maybe_offer_upgrade(
             install_remote(target, extra_ssh_args)?;
             return Err(RuntimeError::SshFailed(format!(
                 "noisshd on {host} upgraded to v{ours}. Run the command again in a minute (the \
-                 old one-shot server releases its port within 60 s). If you run a standing \
-                 noisshd there, restart it too (e.g. `systemctl --user restart noisshd`)."
+                 old one-shot server releases its port within 60 s). A standing noisshd there \
+                 was upgraded and restarted by the installer if it found one (see above)."
             )));
         }
         return Err(RuntimeError::SshFailed(format!(
@@ -427,48 +428,42 @@ fn maybe_offer_upgrade(
     if !prompt_yes_no(&question) {
         return Ok(b); // keep the existing (older) server
     }
+    // With a release-signing key, the same verified in-place upgrade as
+    // `noissh --upgrade-server`: it also restarts a standing noisshd on the
+    // host (this bootstrap's own one-shot server keeps serving this session).
+    if let Ok(key) = crate::upgrade_remote::pinned_key() {
+        match crate::upgrade_remote::upgrade_server(&crate::upgrade_remote::RemoteUpgrade {
+            target: target.to_string(),
+            ssh_args: extra_ssh_args.to_vec(),
+            release: None,
+            fix_permissions: false,
+            interactive: true,
+            signing_key: key,
+            probe: None,
+            remote_args: Vec::new(),
+            ssh_program: None,
+            release_base: None,
+        }) {
+            Ok(()) => eprintln!(
+                "noissh: noisshd upgraded (a standing daemon there, if any, was restarted); this \
+                 session keeps its current server."
+            ),
+            Err(e) => eprintln!("noissh: upgrade not done ({e}); continuing with v{remote_v}."),
+        }
+        return Ok(b);
+    }
     match install_remote(target, extra_ssh_args) {
         Ok(()) => eprintln!(
             "noissh: noisshd upgraded; the new version takes effect on your next connection. \
-             Using the current session now."
+             Using the current session now. A standing noisshd on {} was upgraded and \
+             restarted by the installer if it found one (see its output above).",
+            host_of(target)
         ),
         Err(_) => {
             eprintln!("noissh: upgrade install failed; continuing with the existing v{remote_v}.")
         }
     }
     Ok(b)
-}
-
-/// For a directly-connected session (no SSH bootstrap): if the standing daemon's
-/// `server_version` is older than this client, offer — default No — to upgrade it
-/// over SSH. On yes, install the new binary; because a standing daemon keeps
-/// running the old binary until restarted (and we can't know how it's
-/// supervised), we say so rather than pretend it took effect. Never prompts when
-/// stdin isn't a terminal.
-pub fn maybe_offer_direct_upgrade(target: &str, extra_ssh_args: &[String], server_version: &str) {
-    let ours = env!("CARGO_PKG_VERSION");
-    if !version_is_older(server_version, ours) {
-        return;
-    }
-    let question = format!(
-        "noissh: noisshd on {} is v{server_version}, but this client is v{ours}. Upgrade it now?",
-        host_of(target)
-    );
-    if !prompt_yes_no(&question) {
-        return;
-    }
-    match install_remote(target, extra_ssh_args) {
-        Ok(()) => eprintln!(
-            "noissh: installed noisshd v{ours} on {}. Restart the running daemon to apply it; \
-             the current session keeps using v{server_version}.",
-            host_of(target)
-        ),
-        Err(_) => {
-            eprintln!(
-                "noissh: upgrade install failed; continuing with the existing v{server_version}."
-            )
-        }
-    }
 }
 
 /// Ask a yes/no question on the terminal, defaulting to No. Returns false

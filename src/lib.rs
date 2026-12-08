@@ -12,14 +12,23 @@ pub mod client;
 pub mod config;
 pub mod exec;
 pub mod forward;
+pub mod notice;
 pub mod quic;
+pub mod release;
 pub mod server;
+pub mod serverctl;
 pub mod socks;
 pub mod ssh;
 pub mod sshconfig;
 pub mod status;
+/// Test-only minisign signer (shared with the integration tests).
+#[cfg(test)]
+#[path = "../tests/support/sign.rs"]
+pub(crate) mod testsign;
 pub mod tty;
 pub mod udp;
+pub mod upgrade;
+pub mod upgrade_remote;
 pub mod xfer;
 
 use thiserror::Error;
@@ -74,4 +83,7 @@ pub enum RuntimeError {
     Quic(String),
     #[error("the connection was lost: {0}")]
     ConnectionLost(String),
+    /// An upgrade step failed, with a complete, user-facing reason.
+    #[error("{0}")]
+    Upgrade(String),
 }

@@ -19,7 +19,7 @@ use noissh::config::{
     check_private_ownership, config_dir, load_authorized_keys, load_or_generate_keypair,
 };
 use noissh::server::{Server, ServerCore};
-use noissh::{RuntimeError, ssh};
+use noissh::{RuntimeError, serverctl, ssh};
 
 fn main() {
     if let Err(e) = run() {
@@ -42,6 +42,7 @@ struct Args {
     command: Option<Vec<String>>,
     user: Option<String>,
     verbose: bool,
+    check: bool,
 }
 
 fn print_help() {
@@ -51,6 +52,10 @@ fn print_help() {
 Usage:
   noisshd [--listen ADDR] [--key PATH] [--authorized-keys PATH] [--command CMD ...]
   noisshd --one-shot --authorize <b64pub> [--bind ADDR] [--command CMD ...]
+  noisshd --check [--listen ADDR] [--key PATH] [--authorized-keys PATH]
+  noisshd upgrade [--version vX.Y.Z] [--fix-permissions] [...]
+  noisshd self-update [--when-idle]
+  noisshd install-service [--listen ADDR] [--auto-update] [--replace]
 
 Modes:
   standalone (default)  persistent key + authorized_keys; serves many sessions.
@@ -71,9 +76,22 @@ Options:
   --command CMD ...     run CMD instead of a login shell (rest of argv). A
                         standalone daemon then serves only CMD: no exec, file
                         transfer or forwarding
+  --check               check that the daemon would start with these options
+                        (host key, authorized_keys permissions, address); print
+                        the problems and the fixes; exit 0 if it would
   -v, --verbose         log session lifecycle events
   -h, --help            print this help and exit
   -V, --version         print the version and exit
+
+Commands:
+  upgrade               install a new signed release (or, with --apply, this
+                        binary) over the running daemon: preflight, atomic
+                        swap, restart, same-host-key check, automatic rollback
+                        (noisshd upgrade --help)
+  self-update           the same, unattended, when a newer release exists
+                        (noisshd self-update --help)
+  install-service       run noisshd as a systemd user service, optionally with
+                        automatic updates (noisshd install-service --help)
 
 Docs: https://github.com/gedigi/noissh#documentation",
         ver = env!("CARGO_PKG_VERSION"),
@@ -91,6 +109,7 @@ fn parse_args() -> Args {
         command: None,
         user: None,
         verbose: false,
+        check: false,
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
@@ -104,6 +123,7 @@ fn parse_args() -> Args {
                 exit(0);
             }
             "--one-shot" => a.one_shot = true,
+            "--check" => a.check = true,
             "-v" | "--verbose" => a.verbose = true,
             "--listen" => a.listen = Some(value(&mut it, "--listen")),
             "--bind" => a.bind = Some(value(&mut it, "--bind")),
@@ -147,7 +167,25 @@ fn file_stamp(path: &std::path::Path) -> Option<(std::time::SystemTime, u64)> {
 }
 
 fn run() -> Result<(), RuntimeError> {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let sub = match argv.first().map(String::as_str) {
+        Some("upgrade") => Some(serverctl::upgrade_cmd(&argv[1..])),
+        Some("self-update") => Some(serverctl::self_update_cmd(&argv[1..])),
+        Some("install-service") => Some(serverctl::install_service_cmd(&argv[1..])),
+        _ => None,
+    };
+    if let Some(code) = sub {
+        exit(code?);
+    }
     let args = parse_args();
+    if args.check {
+        exit(serverctl::run_check(&serverctl::CheckArgs {
+            listen: args.listen,
+            key: args.key,
+            authorized_keys: args.authorized_keys,
+            user: args.user,
+        }));
+    }
     if args.one_shot {
         run_one_shot(args)
     } else {
@@ -219,6 +257,8 @@ fn run_standalone(args: Args) -> Result<(), RuntimeError> {
         eprintln!("noisshd: verbose logging enabled");
     }
     let mut active = server.core().session_count();
+    // For `noisshd self-update --when-idle`: how many sessions are open.
+    serverctl::write_status(active);
     let mut stamp = file_stamp(&ak_path);
     let mut checked = Instant::now();
     loop {
@@ -260,16 +300,17 @@ fn run_standalone(args: Args) -> Result<(), RuntimeError> {
                 }
             }
         }
-        if args.verbose {
-            let now = server.core().session_count();
-            if now != active {
+        let now = server.core().session_count();
+        if now != active {
+            if args.verbose {
                 if now > active {
                     eprintln!("noisshd: session established ({now} active)");
                 } else {
                     eprintln!("noisshd: session ended ({now} active)");
                 }
-                active = now;
             }
+            active = now;
+            serverctl::write_status(active);
         }
     }
     Ok(())

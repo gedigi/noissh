@@ -31,6 +31,16 @@ noissh \- resilient remote shell over the Noise Protocol Framework (client)
 .RI [ command "" ...]
 .RB [ \-\-
 .IR "ssh args" ...]
+.br
+.B noissh \-\-upgrade\-server
+.RB [ \-\-release
+.IR vX.Y.Z ]
+.RB [ \-\-fix\-permissions ]
+.RB [ \-\-port
+.IR N ]
+.RI [ user @] host
+.RB [ \-\-
+.IR "ssh args" ...]
 .SH DESCRIPTION
 .B noissh
 connects to a
@@ -90,7 +100,9 @@ entry is required. If
 is not yet installed on the remote, the first connect installs it automatically:
 the published installer is run over the same SSH session, detecting the remote
 OS/arch, downloading the matching prebuilt release binary, verifying its SHA\-256
-checksum, and installing it into
+checksum, and installing it where
+.B noisshd
+already is (next to a running daemon's binary), otherwise into
 .IR ~/.local/bin ,
 after which the handshake is retried. This applies only to the default server
 command and is skipped when
@@ -103,7 +115,10 @@ on the remote. If the remote
 .B noisshd
 is already installed but reports an older version than this client, noissh asks
 (default no) whether to upgrade it before continuing; declining keeps the
-existing remote version. The prompt is skipped when stdin is not a terminal and
+existing remote version. Accepting upgrades it as
+.B \-\-upgrade\-server
+does, restarting a standing daemon there too; the new version serves the next
+connection. The prompt is skipped when stdin is not a terminal and
 when
 .B \-\-no\-install
 is given.
@@ -121,6 +136,16 @@ Without it, a key not yet in
 .I known_hosts
 is shown and must be confirmed on the terminal, and the connection is refused
 when there is no terminal to ask on.
+.IP
+Once connected directly, a server running an older
+.B noisshd
+than this client (it reports its version inside the encrypted session) is
+named once per server and version on standard error, with the
+.B \-\-upgrade\-server
+command to run; an interactive session on a terminal is also asked whether to
+upgrade now (default no; not with
+.BR \-\-no\-install ).
+Without a terminal nothing is asked.
 .TP
 .BI \-\-port " N"
 UDP port for a direct connection to a standalone server (default 51820).
@@ -243,6 +268,45 @@ then exit. Every label for the host (any port) is removed. Use this to recover
 from an intentional server re\-key (the equivalent of
 .B ssh\-keygen \-R
 for noissh).
+.TP
+.B \-\-upgrade\-server
+Upgrade the host's
+.B noisshd
+over SSH, then exit. The release for the server's platform (this client's
+version, or
+.BR \-\-release )
+is downloaded here and its minisign signature verified with the
+release\-signing key built into this client; the verified archive is copied to
+the server, where the new
+.B noisshd upgrade \-\-apply
+checks that it accepts the running daemon's configuration, finds the binary the
+daemon really runs (systemd unit or process), swaps it atomically (keeping
+.IR noisshd.prev ),
+restarts the daemon, confirms it answers with the same host key, and rolls
+back if it doesn't. The host key is also checked from here against
+.IR known_hosts .
+If the new version would refuse the configuration (a group\- or
+world\-writable
+.IR authorized_keys ),
+the problems are shown and, on a terminal, the fix is offered; otherwise
+nothing is changed. Linux servers only. Options after
+.B \-\-
+go to
+.BR ssh .
+.TP
+.BI \-\-release " vX.Y.Z"
+The release
+.B \-\-upgrade\-server
+installs (default: this client's version).
+.TP
+.B \-\-fix\-permissions
+Let
+.B \-\-upgrade\-server
+fix a group\- or world\-writable
+.I authorized_keys
+or its directory
+.RB ( "chmod go\-w" )
+without asking.
 .TP
 .BR \-v ", " \-\-verbose
 Narrate the connection sequence (direct probe, host resolution, handshake, SSH
@@ -391,6 +455,13 @@ line
 .TP
 .I ~/.config/noissh/known_hosts
 Pinned server public keys.
+.TP
+.I ~/.config/noissh/upgrade\-notices
+Servers already told about running an older
+.BR noisshd ,
+one
+.I "host version"
+per line.
 .SH EXIT STATUS
 Exits with the remote shell's exit status, or non\-zero on connection failure.
 .SH EXAMPLES
@@ -421,6 +492,9 @@ Authorize this key on a server for direct connections:
 .TP
 Recover after an intentional server re-key:
 .B noissh --forget-host server
+.TP
+Upgrade a server's daemon in place:
+.B noissh --upgrade-server user@server
 .SH SEE ALSO
 .BR noisshd (1),
 .BR ssh (1)

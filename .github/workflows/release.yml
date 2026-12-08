@@ -76,6 +76,38 @@ jobs:
             shasum -a 256 "noissh-${{ matrix.target }}.tar.gz" > "noissh-${{ matrix.target }}.tar.gz.sha256"
           fi
 
+      # Upgrades (`noissh --upgrade-server`, `noisshd upgrade`, self-update)
+      # install only archives signed with the release-signing key pinned in
+      # src/release.rs. The secret key never leaves this step's runner; a
+      # release fails rather than ship unsigned, or signed with a key its own
+      # clients wouldn't accept. Setup: CONTRIBUTING.md, "Release signing".
+      - name: Sign the archive (minisign)
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+          ASSET: noissh-${{ matrix.target }}.tar.gz
+        run: |
+          if [ -z "$MINISIGN_SECRET_KEY" ]; then
+            echo "::error::the MINISIGN_SECRET_KEY secret is not set (see CONTRIBUTING.md, Release signing)"
+            exit 1
+          fi
+          pinned=$(sed -n 's/^pub const RELEASE_SIGNING_KEY: Option<&str> = Some("\(.*\)");$/\1/p' src/release.rs)
+          if [ -z "$pinned" ]; then
+            echo "::error::src/release.rs pins no RELEASE_SIGNING_KEY; clients of this release couldn't verify it"
+            exit 1
+          fi
+          if command -v apt-get >/dev/null; then
+            sudo apt-get install -y -q minisign
+          else
+            brew install minisign
+          fi
+          key="$RUNNER_TEMP/minisign.key"
+          (umask 077 && printf '%s\n' "$MINISIGN_SECRET_KEY" > "$key")
+          minisign -S -s "$key" -m "$ASSET" -t "noissh ${TAG} ${ASSET}"
+          rm -f "$key"
+          # The signature must verify with the key the clients pin.
+          minisign -V -P "$pinned" -m "$ASSET"
+
       - name: Build .deb package (Linux)
         if: contains(matrix.target, 'linux')
         run: |
@@ -109,6 +141,7 @@ jobs:
           files: |
             noissh-${{ matrix.target }}.tar.gz
             noissh-${{ matrix.target }}.tar.gz.sha256
+            noissh-${{ matrix.target }}.tar.gz.minisig
 
       - name: Upload .deb to release (Linux)
         if: contains(matrix.target, 'linux')
