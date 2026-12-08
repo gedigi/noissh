@@ -257,9 +257,14 @@ client over the SSH connection; it does not fetch the script on the remote. The
 installer then downloads the release matching the client's version and checks
 its SHA-256.
 
-Since 0.9, each archive also carries a **minisign signature** (`.minisig`)
-made by the release workflow with the project's release-signing key. The
-public key is built into `noissh` and `noisshd` (`src/release.rs`), and the
+Since 0.9, each archive also carries a **minisign 2 signature**
+(`.minisig2`) made by the release workflow with the project's release-signing
+key. It is a post-quantum signature: SLH-DSA-SHA2-128s (FIPS 205, hash-based,
+so its security rests only on SHA-256), over SHA-256 of the archive and the
+trusted comment, with the context string `minisign`. The verifier is in
+`src/release.rs` (on RustCrypto's `slh-dsa` crate, which has not had an
+independent audit). The public key (key id `56CA0AA77A6AC9A3`) is built into
+`noissh` and `noisshd`, and the
 signed trusted comment names the version and the archive
 (`noissh v<version> noissh-<target>.tar.gz`), so a signature can't be moved to
 another platform's archive or an older release be offered as a newer one.
@@ -267,11 +272,13 @@ Every upgrade path verifies it before anything is installed:
 `noissh --upgrade-server` (on the client, before the archive is copied to the
 server), `noisshd upgrade` and `noisshd self-update`. An archive that doesn't
 verify, an unsigned one, or one older than the installed version (without
-`--allow-downgrade`) is refused. A build without the key (a source build of an
-unreleased version) can't upgrade or turn on automatic updates. The secret key
+`--allow-downgrade`) is refused. A build without the key (`RELEASE_SIGNING_KEY` set
+to `None`) can't upgrade or turn on automatic updates. The secret key
 lives only in the repository's `MINISIGN_SECRET_KEY` Actions secret; the
-workflow refuses to publish a release it can't sign, or whose signature
-doesn't verify with the key built into that release.
+workflow signs with minisign 2.0.0 built from its pinned release commit, and
+refuses to publish a release it can't sign, or whose signature doesn't verify
+with the key built into that release, both in minisign and in noissh's own
+verifier (`examples/verify-release.rs`).
 
 **Upgrades and automatic updates.** An upgrade never weakens the daemon's
 checks: if the new version would refuse the configuration (for example a

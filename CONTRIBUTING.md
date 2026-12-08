@@ -96,20 +96,28 @@ list there (and explain why in the same commit).
 
 ## Release signing
 
-Releases are signed with minisign. Setting it up (once, by the maintainer):
+Releases are signed with minisign 2's post-quantum SLH-DSA-SHA2-128s
+signatures (`.minisig2`). Setting it up (once, by the maintainer), with
+minisign 2.0 or later:
 
 ```sh
 minisign -G -W -p noissh-release.pub -s noissh-release.key   # -W: no password
 ```
 
+The public key starts with `U0` (SLH-DSA). Not `-E`: noissh verifies only
+SLH-DSA signatures, and a test rejects any other pinned key.
+
 1. Put the contents of `noissh-release.key` in the repository secret
    `MINISIGN_SECRET_KEY` (Settings → Secrets and variables → Actions), then
    keep the file offline or delete it.
 2. Pin the public key: set `RELEASE_SIGNING_KEY` in `src/release.rs` to the
-   second line of `noissh-release.pub` (the base64 key, `RW…`), in a PR.
+   second line of `noissh-release.pub` (the base64 key, `U0…`), in a PR.
 
-The release workflow refuses to publish if the secret is missing, if the
-source pins no key, or if the signature doesn't verify with the pinned key.
+The release workflow builds minisign 2.0.0 from its pinned release commit to
+sign. It refuses to publish if the secret is missing, if the source pins no
+key, or if the signature doesn't verify with the pinned key, in minisign and
+in noissh's own verifier (`cargo run --example verify-release -- ARCHIVE
+SIGNATURE`).
 Rotating the key means pinning the new one in a release first: binaries only
 trust the key they were built with.
 

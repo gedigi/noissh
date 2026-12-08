@@ -67,7 +67,7 @@ src/           runtime: quic (QUIC config, stream table, control channel), udp
                (batched UDP I/O: GSO/GRO, ECN),
                client/server cores + UDP drivers, config, tty, ssh, forward
                (TCP/Unix), socks (-D), exec (remote command), xfer (file I/O),
-               release (signed-release download and minisign verification),
+               release (signed-release download and minisign 2 SLH-DSA verification),
                upgrade (in-place daemon upgrade: locate, preflight, swap,
                restart, rollback), serverctl (noisshd --check, upgrade,
                self-update, install-service), upgrade_remote

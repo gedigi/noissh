@@ -1,8 +1,8 @@
 //! Fetching and verifying noissh release archives for upgrades.
 //!
 //! A release archive (`noissh-<target>.tar.gz`) is trusted only with a valid
-//! minisign signature (`.minisig`) from the release-signing key pinned in this
-//! binary ([`RELEASE_SIGNING_KEY`]). The key is not hosted next to the
+//! minisign 2 signature (`.minisig2`: post-quantum SLH-DSA-SHA2-128s, FIPS 205)
+//! from the release-signing key pinned in this binary ([`RELEASE_SIGNING_KEY`]). The key is not hosted next to the
 //! archives, so whoever can change the release assets (or the download path)
 //! can't make an upgrade accept a different binary. The signature's trusted
 //! comment names the version and the asset (`noissh v0.9.0
@@ -14,13 +14,17 @@
 //! signature, not from the transport.
 
 use std::path::{Path, PathBuf};
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use std::process::Command;
 
-/// The release-signing public key (minisign, base64 key line), pinned at build
-/// time. `None` in a build made without one: such a build can't verify
+/// The release-signing public key (minisign 2 SLH-DSA, the base64 line of
+/// `minisign2.pub`; key id 56CA0AA77A6AC9A3), pinned at build time. `None` in a build made without one: such a build can't verify
 /// releases, so it refuses to upgrade anything (install manually instead).
 /// Set by the maintainer; see CONTRIBUTING.md, "Release signing".
-pub const RELEASE_SIGNING_KEY: Option<&str> = None;
+pub const RELEASE_SIGNING_KEY: Option<&str> =
+    Some("U0yjyWp6pwrKVs4Go0DdWs/vNeBS2LcBSHWD/eEx0kIYCuGrA+v9jxg4");
 
 /// Where releases are published.
 pub const DEFAULT_RELEASE_BASE: &str = "https://github.com/gedigi/noissh/releases";
@@ -84,14 +88,8 @@ pub fn trusted_comment(version: &str, asset: &str) -> String {
 /// key line), and that the signature was made for `asset`. Returns the
 /// signed version (without a leading `v`).
 pub fn verify(data: &[u8], sig: &str, pubkey: &str, asset: &str) -> Result<String, String> {
-    let pk = minisign_verify::PublicKey::from_base64(pubkey.trim())
-        .map_err(|e| format!("bad release-signing key: {e}"))?;
-    let sig =
-        minisign_verify::Signature::decode(sig).map_err(|e| format!("malformed signature: {e}"))?;
-    // Only the prehashed (current minisign) format; no legacy signatures.
-    pk.verify(data, &sig, false)
-        .map_err(|e| format!("signature check failed: {e}"))?;
-    let tc = sig.trusted_comment();
+    let tc = verify_minisig2(data, sig, pubkey)?;
+    let tc = tc.as_str();
     let mut parts = tc.split(' ');
     let (Some("noissh"), Some(ver), Some(signed_asset), None) =
         (parts.next(), parts.next(), parts.next(), parts.next())
@@ -113,6 +111,82 @@ pub fn verify(data: &[u8], sig: &str, pubkey: &str, asset: &str) -> Result<Strin
         return Err(format!("unexpected version {ver:?} in the signature"));
     }
     Ok(ver.to_string())
+}
+
+/// Bytes of an SLH-DSA-SHA2-128s signature (FIPS 205).
+const SLH_DSA_SIG_BYTES: usize = 7856;
+/// The context string minisign 2 signs with.
+const MINISIGN_CTX: &[u8] = b"minisign";
+
+/// Verify a minisign 2 SLH-DSA signature file (`.minisig2`) over `data` with
+/// the public key line `pubkey`; returns the trusted comment, which the
+/// signature covers. The format, as minisign 2.0 writes and checks it:
+///
+/// ```text
+/// untrusted comment: <text>
+/// base64("SL" || key id (8) || SLH-DSA-SHA2-128s signature (7856))
+/// trusted comment: <text>
+/// ```
+///
+/// The signed message is `SHA-256(data) || trusted comment`, signed in FIPS
+/// 205 pure mode with the context string `minisign`. The public key is
+/// base64(`"SL"` || key id || 32-byte key).
+pub fn verify_minisig2(data: &[u8], sig: &str, pubkey: &str) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    use slh_dsa::{Sha2_128s, Signature, VerifyingKey};
+
+    let pk = STANDARD
+        .decode(pubkey.trim())
+        .map_err(|_| "bad release-signing key: not base64".to_string())?;
+    if pk.len() != 42 || &pk[..2] != b"SL" {
+        return Err("bad release-signing key: not a minisign SLH-DSA key".into());
+    }
+    let vk = VerifyingKey::<Sha2_128s>::try_from(&pk[10..])
+        .map_err(|_| "bad release-signing key".to_string())?;
+
+    let mut lines = sig.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l));
+    let malformed = |what: &str| format!("malformed signature: {what}");
+    let untrusted = lines.next().unwrap_or("");
+    if !untrusted.starts_with("untrusted comment: ") {
+        return Err(malformed("no untrusted comment line"));
+    }
+    let blob = STANDARD
+        .decode(lines.next().unwrap_or("").trim_end())
+        .map_err(|_| malformed("signature line is not base64"))?;
+    if blob.len() != 2 + 8 + SLH_DSA_SIG_BYTES {
+        return Err(malformed(
+            "wrong length (not a minisign 2 SLH-DSA signature)",
+        ));
+    }
+    if &blob[..2] != b"SL" {
+        return Err(malformed("not an SLH-DSA signature"));
+    }
+    if blob[2..10] != pk[2..10] {
+        return Err(
+            "signature check failed: signed with another key (key id mismatch)".to_string(),
+        );
+    }
+    let tc = lines
+        .next()
+        .and_then(|l| l.strip_prefix("trusted comment: "))
+        .ok_or_else(|| malformed("no trusted comment line"))?;
+    // As minisign: printable UTF-8 (tab allowed), bounded.
+    if tc.len() > 8192
+        || tc
+            .chars()
+            .any(|c| (c.is_control() && c != '\t') || ('\u{80}'..='\u{9f}').contains(&c))
+    {
+        return Err(malformed("trusted comment has unprintable characters"));
+    }
+    let signature = Signature::<Sha2_128s>::try_from(&blob[10..])
+        .map_err(|_| malformed("bad signature encoding"))?;
+    let mut msg = Sha256::digest(data).to_vec();
+    msg.extend_from_slice(tc.as_bytes());
+    vk.try_verify_with_context(&msg, MINISIGN_CTX, &signature)
+        .map_err(|_| {
+            "signature check failed: the file or its signed comment doesn't match".to_string()
+        })?;
+    Ok(tc.to_string())
 }
 
 /// `major.minor.patch` of a version string (missing or non-numeric parts 0).
@@ -212,10 +286,10 @@ pub fn download_verified(
     let dir = TempDir::new("release").map_err(|e| format!("temporary directory: {e}"))?;
     let asset = asset_name(target);
     let archive = dir.path().join(&asset);
-    let sig_path = dir.path().join(format!("{asset}.minisig"));
+    let sig_path = dir.path().join(format!("{asset}.minisig2"));
     let url = asset_url(base, tag, &asset);
     fetch(&url, &archive)?;
-    fetch(&format!("{url}.minisig"), &sig_path).map_err(|e| {
+    fetch(&format!("{url}.minisig2"), &sig_path).map_err(|e| {
         format!("{e}\n(releases before 0.9 carry no signature and can't be installed this way)")
     })?;
     let data = std::fs::read(&archive).map_err(|e| e.to_string())?;
@@ -274,6 +348,16 @@ mod tests {
     use crate::testsign as sign;
 
     const ASSET: &str = "noissh-x86_64-unknown-linux-gnu.tar.gz";
+
+    #[test]
+    fn the_pinned_key_is_a_minisign_slh_dsa_key() {
+        let Some(key) = RELEASE_SIGNING_KEY else {
+            return;
+        };
+        let raw = STANDARD.decode(key).expect("the pinned key is base64");
+        assert_eq!(raw.len(), 42, "algorithm (2) + key id (8) + key (32)");
+        assert_eq!(&raw[..2], b"SL", "not a minisign 2 SLH-DSA key");
+    }
 
     #[test]
     fn targets_follow_uname() {
@@ -336,12 +420,59 @@ mod tests {
 
     #[test]
     fn an_edited_trusted_comment_is_refused() {
-        // The trusted comment is covered by the global signature: changing
-        // the version in it must break verification.
+        // The trusted comment is part of the signed message: changing the
+        // version in it must break verification.
         let k = sign::TestKey::new(1);
         let sig = k.sign(b"x", &trusted_comment("0.9.0", ASSET));
         let forged = sig.replace("v0.9.0", "v9.9.9");
         assert!(verify(b"x", &forged, &k.public_b64(), ASSET).is_err());
+    }
+
+    #[test]
+    fn another_key_with_the_same_key_id_is_refused() {
+        // The key id only names the key; the signature itself must check.
+        let k = sign::TestKey::new(1);
+        let sig = k.sign(b"x", &trusted_comment("0.9.0", ASSET));
+        let mut other = STANDARD.decode(sign::TestKey::new(2).public_b64()).unwrap();
+        other[2..10].copy_from_slice(&STANDARD.decode(k.public_b64()).unwrap()[2..10]);
+        let err = verify(b"x", &sig, &STANDARD.encode(other), ASSET).unwrap_err();
+        assert!(err.contains("signature check failed"), "{err}");
+    }
+
+    #[test]
+    fn classic_ed25519_keys_and_signatures_are_refused() {
+        let k = sign::TestKey::new(1);
+        let sig = k.sign(b"x", &trusted_comment("0.9.0", ASSET));
+        // An Ed25519 public key ("Ed", RW...) is not accepted as the key.
+        let mut ed = STANDARD.decode(k.public_b64()).unwrap();
+        ed[..2].copy_from_slice(b"Ed");
+        assert!(verify(b"x", &sig, &STANDARD.encode(&ed), ASSET).is_err());
+        // Nor a .minisig (prehashed Ed25519, 74 bytes) as the signature.
+        let mut blob = b"ED".to_vec();
+        blob.extend_from_slice(&STANDARD.decode(k.public_b64()).unwrap()[2..10]);
+        blob.extend_from_slice(&[0u8; 64]);
+        let ed_sig = format!(
+            "untrusted comment: x\n{}\ntrusted comment: {}\n{}\n",
+            STANDARD.encode(&blob),
+            trusted_comment("0.9.0", ASSET),
+            STANDARD.encode([0u8; 64])
+        );
+        let err = verify(b"x", &ed_sig, &k.public_b64(), ASSET).unwrap_err();
+        assert!(err.contains("malformed"), "{err}");
+    }
+
+    #[test]
+    fn crlf_line_endings_are_accepted_and_control_characters_are_not() {
+        let k = sign::TestKey::new(1);
+        let sig = k.sign(b"x", &trusted_comment("0.9.0", ASSET));
+        let crlf = sig.replace('\n', "\r\n");
+        assert_eq!(
+            verify(b"x", &crlf, &k.public_b64(), ASSET).unwrap(),
+            "0.9.0"
+        );
+        let esc = k.sign(b"x", "noissh v0.9.0 \u{1b}[2J");
+        let err = verify(b"x", &esc, &k.public_b64(), ASSET).unwrap_err();
+        assert!(err.contains("unprintable"), "{err}");
     }
 
     #[test]
@@ -377,7 +508,7 @@ mod tests {
         assert!(st.success());
         let data = std::fs::read(&archive).unwrap();
         std::fs::write(
-            rel.join(format!("{ASSET}.minisig")),
+            rel.join(format!("{ASSET}.minisig2")),
             k.sign(&data, &trusted_comment("0.9.0", ASSET)),
         )
         .unwrap();
