@@ -30,7 +30,7 @@ checksum = "7c02d123df017efcdfbd739ef81735b36c5ba83ec3c59c80a9d7ecc718f92e50"
 
 [[package]]
 name = "auth"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "base64",
  "thiserror",
@@ -621,7 +621,7 @@ dependencies = [
 
 [[package]]
 name = "noise-core"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "curve25519-dalek",
  "snow",
@@ -631,7 +631,7 @@ dependencies = [
 
 [[package]]
 name = "noise-quic"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "blake2 0.10.6",
  "bytes",
@@ -646,7 +646,7 @@ dependencies = [
 
 [[package]]
 name = "noissh"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "auth",
  "base64",
@@ -672,7 +672,7 @@ dependencies = [
 
 [[package]]
 name = "noissh-bench"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "getrandom 0.4.3",
 ]
@@ -749,7 +749,7 @@ dependencies = [
 
 [[package]]
 name = "predict"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "term",
 ]
@@ -792,7 +792,7 @@ dependencies = [
 
 [[package]]
 name = "proto"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "auth",
  "predict",
@@ -803,7 +803,7 @@ dependencies = [
 
 [[package]]
 name = "pty"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "nix",
  "pty-process",
@@ -1166,7 +1166,7 @@ dependencies = [
 
 [[package]]
 name = "term"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "thiserror",
  "unicode-width",
@@ -1439,7 +1439,7 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 
 [[package]]
 name = "wire"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "thiserror",
 ]
