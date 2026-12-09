@@ -1,6 +1,6 @@
 # noissh Protocol
 
-This document specifies the noissh wire protocol as implemented (0.9, wire-compatible with 0.7 and 0.8): QUIC
+This document specifies the noissh wire protocol as implemented (0.9.1, wire-compatible with 0.7 and 0.8): QUIC
 secured by a Noise handshake, the streams and datagrams noissh carries over it,
 the session-layer frames, and the SSH bootstrap. It describes the current
 implementation, not a frozen standard: the protocol is pre-1.0 and may change.
