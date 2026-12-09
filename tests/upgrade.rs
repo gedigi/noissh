@@ -319,6 +319,10 @@ echo "$@" >> "$S/calls"
 case "$1" in
   show)
     [ "$2" = noisshd.service ] || { echo LoadState=not-found; exit 0; }
+    if [ "$4" = KillMode ]; then
+      [ -e "$S/reloaded" ] && echo KillMode=process || echo KillMode=control-group
+      exit 0
+    fi
     printf 'LoadState=loaded\nActiveState=active\nMainPID=%s\n' "$(cat "$S/pid")"
     printf 'ExecStart={ path=%s ; argv[]=%s %s ; ignore_errors=no }\n' \
       "$(cat "$S/exe")" "$(cat "$S/exe")" "$(cat "$S/args")" ;;
@@ -327,6 +331,7 @@ case "$1" in
     sleep 0.3
     "$(cat "$S/exe")" $(cat "$S/args") >>"$S/log" 2>&1 &
     echo $! > "$S/pid" ;;
+  daemon-reload) touch "$S/reloaded" ;;
   *) exit 1 ;;
 esac
 "#,
@@ -351,6 +356,17 @@ esac
     assert!(t.contains("systemd user unit noisshd.service"), "{t}");
     let calls = std::fs::read_to_string(sd.join("calls")).unwrap();
     assert!(calls.contains("restart noisshd.service"), "{calls}");
+    // The unit stopped its whole control group (systemd's default), which
+    // would end a session's tmux: a KillMode=process drop-in was added and
+    // loaded before the restart.
+    let dropin = f
+        .cfg
+        .join("systemd/user/noisshd.service.d/noissh-killmode.conf");
+    let text = std::fs::read_to_string(&dropin).unwrap();
+    assert!(text.contains("KillMode=process"), "{text}");
+    let reload = calls.find("daemon-reload").expect("no daemon-reload");
+    assert!(reload < calls.find("restart").unwrap(), "{calls}");
+    assert!(t.contains("set KillMode=process"), "{t}");
     assert!(f.bin.join("noisshd.prev").exists());
     assert_eq!(f.wait_key(), key);
 }
@@ -397,12 +413,20 @@ fn install_service_keeps_an_existing_unit() {
     assert!(out.status.success(), "{out:?}");
     let kept = std::fs::read_to_string(units.join("noisshd.service")).unwrap();
     assert_eq!(kept, mine, "the existing unit was rewritten");
+    // ...but it gets the drop-in that keeps a session's tmux across restarts.
+    let dropin = units.join("noisshd.service.d/noissh-killmode.conf");
+    assert!(
+        std::fs::read_to_string(&dropin)
+            .unwrap()
+            .contains("KillMode=process")
+    );
     assert!(!units.join("noisshd-update.timer").exists());
     // --replace rewrites it with this binary.
     let out = install(&["--replace"]);
     assert!(out.status.success(), "{out:?}");
     let new = std::fs::read_to_string(units.join("noisshd.service")).unwrap();
     assert!(new.contains("--listen 0.0.0.0:51820"), "{new}");
+    assert!(new.contains("KillMode=process"), "{new}");
     let _ = std::fs::remove_dir_all(&root);
 }
 

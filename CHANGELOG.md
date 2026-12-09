@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project aims to
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **Restarting the daemon no longer kills tmux and screen.** Under systemd,
+  restarting `noisshd` (an upgrade, a self-update) stopped every process of
+  its unit, including a `tmux` or `screen` started from a noissh session, and
+  an upgrade run from a session along with them. The unit
+  `noisshd install-service` writes sets `KillMode=process`, so a restart
+  stops only the daemon; an existing unit gets a `noissh-killmode.conf`
+  drop-in that sets it, from `install-service` and from the upgrade before
+  it restarts the daemon. `contrib/noisshd.service` sets it too and drops
+  `PrivateTmp`, which hid tmux's socket from the sessions after a restart.
+
 ## [0.9.0]
 
 ### Security

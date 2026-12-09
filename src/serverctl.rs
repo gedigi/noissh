@@ -146,7 +146,9 @@ Usage:
 Finds the running daemon (systemd unit, or --pid), checks that the new
 version accepts its configuration, swaps the binary atomically (keeping the
 old one as <name>.prev), restarts it, confirms it answers with the same host
-key, and rolls back if it doesn't.
+key, and rolls back if it doesn't. A systemd unit without KillMode=process
+first gets a drop-in setting it, so the restart doesn't end a tmux or screen
+started from a session.
 
 Options:
   --fix-permissions   fix group/other-writable authorized_keys (chmod go-w)
@@ -418,7 +420,9 @@ Usage: noisshd install-service [--listen ADDR] [--auto-update | --no-auto-update
 
 Install and start noisshd as a systemd user service running this binary
 (~/.config/systemd/user/noisshd.service; an existing one is kept unless
---replace is given). With --auto-update, also install a timer that runs
+--replace is given). The unit sets KillMode=process (a kept one gets a
+drop-in that does), so a restart doesn't end a tmux or screen started from
+a session. With --auto-update, also install a timer that runs
 `noisshd self-update --when-idle` every hour: new signed releases are
 verified, checked against the configuration and installed, with automatic
 rollback; a daemon with open sessions is restarted once they close, or after
@@ -444,6 +448,9 @@ pub fn service_unit(exe: &Path, listen: &str) -> String {
          \n\
          [Service]\n\
          ExecStart={} --listen {listen}\n\
+         # Stop only noisshd on restart: programs started from sessions\n\
+         # (tmux, screen, nohup jobs) keep running.\n\
+         KillMode=process\n\
          Restart=on-failure\n\
          RestartSec=2\n\
          \n\
@@ -530,6 +537,7 @@ pub fn install_service_cmd(args: &[String]) -> Result<i32, RuntimeError> {
             "kept the existing {} (--replace to rewrite it)",
             unit.display()
         );
+        upgrade::keep_session_programs("noisshd.service", true, &mut |m| println!("{m}"));
     } else {
         std::fs::write(&unit, service_unit(&exe, &listen))?;
         println!("wrote {}", unit.display());
@@ -611,6 +619,8 @@ mod tests {
         let exe = Path::new("/home/u/.local/bin/noisshd");
         let s = service_unit(exe, "0.0.0.0:51820");
         assert!(s.contains("ExecStart=/home/u/.local/bin/noisshd --listen 0.0.0.0:51820\n"));
+        // A restart stops only the daemon: a session's tmux keeps running.
+        assert!(s.contains("\nKillMode=process\n"), "{s}");
         let u = update_service_unit(exe);
         assert!(u.contains("ExecStart=/home/u/.local/bin/noisshd self-update --when-idle\n"));
         assert!(UPDATE_TIMER_UNIT.contains("OnUnitActiveSec=1h"));

@@ -24,7 +24,10 @@
 //! process derives the same stateless-reset key from the host key, so a
 //! client learns at once that its connection is gone (see
 //! `quic::server_endpoint_config`) and an interactive client opens a new one
-//! (a new shell: running shells end with the old process).
+//! (a new shell: running shells end with the old process). Programs started
+//! from a session that detach from it (tmux, screen) keep running: before a
+//! systemd restart, a unit that would stop its whole control group gets a
+//! `KillMode=process` drop-in (see [`keep_session_programs`]).
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -577,6 +580,9 @@ pub fn apply(opts: &Options, progress: &mut dyn FnMut(&str)) -> Result<Report, F
         prev.display()
     ));
 
+    if let Supervisor::Systemd { unit, user } = &running.supervisor {
+        keep_session_programs(unit, *user, progress);
+    }
     match restart_and_confirm(&running, probe_addr, &pubkey, opts.start_timeout, progress) {
         Ok(new_pid) => Ok(Report {
             old_version,
@@ -707,6 +713,75 @@ fn same_daemon_key(
             ));
             Ok(())
         }
+    }
+}
+
+/// The name of the drop-in [`keep_session_programs`] writes.
+pub const KILLMODE_DROPIN: &str = "noissh-killmode.conf";
+
+/// Its contents.
+pub const KILLMODE_DROPIN_TEXT: &str = "\
+# Written by noisshd upgrade: stop only noisshd on restart, so programs
+# started from noissh sessions (tmux, screen, nohup jobs) keep running.
+[Service]
+KillMode=process
+";
+
+/// Make sure restarting `unit` stops only the daemon. systemd's default
+/// (`KillMode=control-group`) stops every process in the unit, and a session's
+/// tmux or screen server stays in the daemon's control group even after it
+/// detaches from the shell: the restart would end them, and an upgrade run
+/// from a noissh session with them. A unit without `KillMode=process` gets a
+/// drop-in that sets it, and systemd reloads its configuration, before the
+/// restart. If that can't be done (e.g. a system unit, upgraded without root),
+/// say what the restart will end and how to avoid it, and carry on.
+pub fn keep_session_programs(unit: &str, user: bool, progress: &mut dyn FnMut(&str)) {
+    let mode = systemctl_cmd(user)
+        .args(["show", unit, "-p", "KillMode"])
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+    let mode = mode.as_deref().and_then(|m| m.strip_prefix("KillMode="));
+    if matches!(mode, Some("process") | Some("none")) {
+        return;
+    }
+    let dir = if user {
+        crate::serverctl::systemd_user_dir()
+    } else {
+        PathBuf::from("/etc/systemd/system")
+    }
+    .join(format!("{unit}.d"));
+    let file = dir.join(KILLMODE_DROPIN);
+    let written = std::fs::create_dir_all(&dir)
+        .and_then(|_| std::fs::write(&file, KILLMODE_DROPIN_TEXT))
+        .map_err(|e| e.to_string())
+        .and_then(|_| {
+            let st = systemctl_cmd(user)
+                .arg("daemon-reload")
+                .status()
+                .map_err(|e| e.to_string())?;
+            if st.success() {
+                Ok(())
+            } else {
+                Err("systemctl daemon-reload failed".to_string())
+            }
+        });
+    let scope = if user { "--user " } else { "" };
+    match written {
+        Ok(()) => progress(&format!(
+            "set KillMode=process for {unit} ({}): the restart keeps programs started \
+             from sessions (tmux, screen)",
+            file.display()
+        )),
+        Err(e) => progress(&format!(
+            "note: the restart will also end programs started from noissh sessions (tmux, \
+             screen), because {unit} stops its whole control group, and {} can't be written \
+             ({e}). To keep them in the future: systemctl {scope}edit {unit}, add \
+             [Service] KillMode=process",
+            file.display()
+        )),
     }
 }
 

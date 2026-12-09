@@ -57,6 +57,14 @@ sudo install -m 0755 noisshd.new /usr/local/bin/noisshd
 sudo systemctl restart noisshd
 ```
 
+The unit sets `KillMode=process`, so the restart stops only `noisshd`: a
+`tmux` or `screen` started from a noissh session keeps running and can be
+reattached after it. A unit installed from an older copy of this file stops
+every process the sessions started; add the setting to it with
+`sudo systemctl edit noisshd` (`[Service]` then `KillMode=process`), or copy the
+new file, and run `sudo systemctl daemon-reload`. The restart that applies it
+still ends what runs now.
+
 `noisshd upgrade` (and `noissh --upgrade-server`) automate this, with
 rollback, for a daemon run by the user who runs the upgrade, which is the
 setup of a systemd **user** service (`noisshd install-service` writes one).

@@ -281,14 +281,19 @@ This writes `~/.config/systemd/user/noisshd.service` running the `noisshd`
 binary you invoked with `--listen 0.0.0.0:51820` (`--listen ADDR` to change
 it), then runs `systemctl --user daemon-reload` and `enable --now`. A unit that
 already exists is kept as it is (its flags and binary path), unless you pass
-`--replace`. `--auto-update` also installs and starts `noisshd-update.timer`
+`--replace`; an existing unit gets a drop-in,
+`noisshd.service.d/noissh-killmode.conf`, setting `KillMode=process` unless it
+has that already. With it, restarting the daemon (an upgrade, for one) stops
+only `noisshd`: a `tmux` or `screen` you started from a noissh session keeps
+running. systemd's default stops every process of the unit, which includes
+those. `--auto-update` also installs and starts `noisshd-update.timer`
 (see [Automatic updates](#automatic-updates)); without `--auto-update` or
 `--no-auto-update`, it asks on a terminal and defaults to no.
 
 A ready-to-use system unit ships in [`contrib/noisshd.service`](../contrib/noisshd.service).
 It runs `noisshd --listen 0.0.0.0:51820` as a dedicated unprivileged user with
 sandboxing (`NoNewPrivileges`, `ProtectSystem=strict`, `Restart=on-failure`,
-and friends).
+and friends) and `KillMode=process`.
 
 ```sh
 cargo build --release
@@ -869,7 +874,10 @@ It works over SSH (the same login the bootstrap uses; options after `--` go to
    `~/.local/bin`).
 6. **Swaps** the binary atomically, keeping the old one as `noisshd.prev`,
    and replaces `noissh` next to it too.
-7. **Restarts** the daemon: `systemctl [--user] restart` for a unit;
+7. **Restarts** the daemon: `systemctl [--user] restart` for a unit (first
+   adding `KillMode=process` to a unit without it, as a drop-in, so that the
+   restart doesn't end a `tmux` or `screen` started from a session; when it
+   can't write the drop-in, it says so and restarts anyway);
    otherwise it stops the process and starts the new binary with the same
    arguments (its output goes to `~/.config/noissh/noisshd.log`).
 8. **Confirms** that the daemon answers on the same port with the **same
@@ -889,8 +897,11 @@ On the server itself, `noisshd upgrade` does the same for the latest release
 at once: the new daemon derives the same reset keys from the host key, so the
 first packet an old connection sends draws a reset instead of silence. An
 interactive `noissh` session then reconnects on its own and gets a **new
-shell** (the old shell ended with the old daemon; run `tmux` or `screen` on
-the server to keep work across restarts). Port forwards, file transfers and
+shell** (the old shell ended with the old daemon). Run `tmux` or `screen` on
+the server to keep work across restarts: they keep running, and
+`tmux new -A -s main` in the new shell takes you back. (Under systemd this
+needs `KillMode=process` in the unit; units written by `install-service`
+have it, and the upgrade adds it, see step 7.) Port forwards, file transfers and
 remote commands in progress end with an error and have to be started again.
 
 The in-place upgrade needs Linux on the server (it reads `/proc`). On macOS,
