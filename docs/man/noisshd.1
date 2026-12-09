@@ -176,6 +176,10 @@ binary atomically, keeping the old one as
 .IR <name>.prev ;
 restart the daemon
 .RB ( "systemctl restart" ,
+first adding a
+.B KillMode=process
+drop-in to a unit without it, so that a tmux or screen started from a
+session keeps running,
 or stop the process and start the new binary with the same arguments, logging to
 .IR <config>/noisshd.log );
 confirm that it answers on its port with the same host key within
@@ -212,7 +216,12 @@ Write
 running this binary with
 .B \-\-listen
 .I ADDR
-(default 0.0.0.0:51820), unless that unit exists already (then it is kept;
+(default 0.0.0.0:51820) and
+.BR KillMode=process ,
+unless that unit exists already (then it is kept, with a
+.I noissh\-killmode.conf
+drop-in setting
+.BR KillMode=process ;
 .B \-\-replace
 rewrites it), and enable and start it with
 .BR "systemctl \-\-user" .

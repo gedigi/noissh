@@ -630,7 +630,8 @@ fn run() -> Result<(), RuntimeError> {
         })?;
         eprintln!(
             "noissh: {target} upgraded. Open sessions are reset and reconnect on their own (an \
-             interactive session gets a new shell)."
+             interactive session gets a new shell; a tmux or screen started from a session keeps \
+             running)."
         );
         return Ok(());
     }

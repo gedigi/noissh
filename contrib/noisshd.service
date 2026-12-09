@@ -18,12 +18,18 @@ ExecStart=/usr/local/bin/noisshd --listen 0.0.0.0:51820
 
 Restart=on-failure
 RestartSec=2
+# On restart (an upgrade, for one), stop only noisshd: programs started from
+# sessions (tmux, screen, nohup jobs) keep running. systemd's default would end
+# every process the sessions started.
+KillMode=process
 
 # --- Hardening -----------------------------------------------------------
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=read-only
-PrivateTmp=true
+# No PrivateTmp: sessions are shells, and tmux and screen keep their sockets in
+# /tmp. A private /tmp is new at every start, so a session couldn't reattach to
+# a tmux started before a restart.
 ProtectControlGroups=true
 ProtectKernelModules=true
 ProtectKernelTunables=true
